@@ -1,0 +1,25 @@
+# Tools sekisho downloads, with their SHA-256 checksums.
+# Regenerate with scripts/update_tools.py; do not edit by hand.
+# name version platform url sha256
+actionlint 1.7.12 linux-x64 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+actionlint 1.7.12 linux-arm64 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_arm64.tar.gz 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+actionlint 1.7.12 darwin-x64 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_amd64.tar.gz 5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644
+actionlint 1.7.12 darwin-arm64 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_arm64.tar.gz aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f
+gitleaks 8.30.1 linux-x64 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+gitleaks 8.30.1 linux-arm64 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+gitleaks 8.30.1 darwin-x64 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_x64.tar.gz dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709
+gitleaks 8.30.1 darwin-arm64 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5
+golangci-lint 2.16.0 linux-x64 https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
+golangci-lint 2.16.0 linux-arm64 https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-arm64.tar.gz 528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066
+golangci-lint 2.16.0 darwin-x64 https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-darwin-amd64.tar.gz 7710ab59de86192b35ec8426689c2f872a76ee4bd9bb32d1b5250a46bcdbe073
+golangci-lint 2.16.0 darwin-arm64 https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-darwin-arm64.tar.gz 8f3104e0d219eab74e020263cc3b7a19f5b8868bbf4778ccce2eaaa86bfe5bcf
+osv-scanner 2.8.1 linux-x64 https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
+osv-scanner 2.8.1 linux-arm64 https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_arm64 883a9bd165b837e92a745ec87d7a307d663420009f553d1a78415a399a7d63fc
+osv-scanner 2.8.1 darwin-x64 https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_darwin_amd64 a4c9f489224ef5e0696fb7bb4d85bacdf24b668107af0c072f91298d68662c45
+osv-scanner 2.8.1 darwin-arm64 https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_darwin_arm64 93c32a5854767fe0d99a5065ee082d9d9f62a20499b3dae2d0d7d21e62d84fe5
+zizmor 1.33.1 linux-x64 https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+zizmor 1.33.1 linux-arm64 https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-aarch64-unknown-linux-gnu.tar.gz aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35
+zizmor 1.33.1 darwin-x64 https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-apple-darwin.tar.gz 8b609d38243c6dd6ddd29bf93d02d886eb507383fe4735b1cde73e66e4de4f29
+zizmor 1.33.1 darwin-arm64 https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-aarch64-apple-darwin.tar.gz 68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011
+# Go tools: `go install` verifies them against the Go checksum database.
+govulncheck 1.11.0 go golang.org/x/vuln/cmd/govulncheck -
