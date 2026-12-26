@@ -1,0 +1,67 @@
+name: gate
+
+# One required check over any set of jobs: sekisho's, your own, or both.
+#
+#   jobs:
+#     sekisho:
+#       uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@<commit sha> # v1.x.y
+#       permissions:
+#         contents: read
+#     e2e:
+#       runs-on: ubuntu-latest
+#       steps: ...
+#     checks:
+#       if: always()
+#       needs: [sekisho, e2e]
+#       uses: ShyamSundhar1411/sekisho/.github/workflows/gate.yml@<commit sha> # v1.x.y
+#       with:
+#         needs: ${{ toJSON(needs) }}
+#
+# then make "checks / gate" the one required check. A new job only has to be
+# added to that needs list. See README.md.
+
+on:
+  workflow_call:
+    inputs:
+      needs:
+        description: The calling job's needs context as JSON, that is the expression toJSON(needs).
+        type: string
+        required: true
+      allowed-failures:
+        description: Jobs, separated by commas, spaces or newlines, whose failure does not fail the gate (flaky or experimental checks).
+        type: string
+        default: ""
+      must-run:
+        description: Jobs that fail the gate when skipped. Other skipped jobs pass, as checks that do not apply are skipped by design.
+        type: string
+        default: ""
+      title:
+        description: Heading of the results table on the run's summary page.
+        type: string
+        default: gate
+      runs-on:
+        description: Runner label.
+        type: string
+        default: ubuntu-latest
+
+permissions: {}
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    steps:
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Every job passed, or was allowed not to
+        env:
+          SEKISHO_NEEDS: ${{ inputs.needs }}
+          SEKISHO_ALLOWED_FAILURES: ${{ inputs.allowed-failures }}
+          SEKISHO_MUST_RUN: ${{ inputs.must-run }}
+          SEKISHO_GATE_TITLE: ${{ inputs.title }}
+        run: python3 scripts/gate.py

@@ -34,7 +34,7 @@ jobs:
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
       - name: shellcheck
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh scripts/checks/*.sh
       - name: Every pinned tool installs and matches its checksum
         run: |
           awk '!/^#/ { print $1 }' tools.lock | sort -u | while read -r tool; do
@@ -74,15 +74,25 @@ jobs:
           jq -e 'map(.dir) == ["fixtures/go"]' <<<"$GO"
           jq -e 'map(.dir) == ["fixtures/rust"]' <<<"$RUST"
 
+  gate-allowed:
+    name: gate allows listed failures
+    # A synthetic needs context: the failure is allowed and the skip is not required.
+    uses: ./.github/workflows/gate.yml # zizmor: ignore[self-repository]
+    with:
+      needs: '{"flaky": {"result": "failure"}, "lint": {"result": "success"}, "go": {"result": "skipped"}}'
+      allowed-failures: flaky
+      title: synthetic gate
+    permissions:
+      contents: read
+
   self-test:
     name: self-test
     if: always()
-    needs: [scripts, ci, detected]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Every job passed
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"
+    needs: [scripts, ci, detected, gate-allowed]
+    uses: ./.github/workflows/gate.yml # zizmor: ignore[self-repository]
+    with:
+      needs: ${{ toJSON(needs) }}
+      must-run: scripts ci detected gate-allowed
+      title: self-test
+    permissions:
+      contents: read

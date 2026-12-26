@@ -1,7 +1,10 @@
 # actionlint does not know the job.workflow_* context properties yet
 # (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context).
-# ci.yml uses them to check out sekisho at the commit the caller pinned.
+# ci.yml and gate.yml use them to check out sekisho at the commit the caller pinned.
 paths:
   .github/workflows/ci.yml:
+    ignore:
+      - 'property "workflow_(repository|sha)" is not defined'
+  .github/workflows/gate.yml:
     ignore:
       - 'property "workflow_(repository|sha)" is not defined'
