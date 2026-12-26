@@ -13,3 +13,5 @@ dependencies = [
 
 [tool.uv]
 package = false
+# Resolve only releases at least a week old, like Dependabot's cooldown.
+exclude-newer = "7 days"
