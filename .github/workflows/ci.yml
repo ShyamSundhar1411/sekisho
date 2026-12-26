@@ -1,0 +1,793 @@
+name: sekisho
+
+# Reusable CI. Call it from a repository's own workflow:
+#
+#   jobs:
+#     ci:
+#       uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@<commit sha> # v1.x.y
+#
+# then make "<caller job> / gate" (here "ci / gate") the one required check.
+# Every input is optional; see README.md.
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory to search for projects and scan for dependencies and SAST, relative to the repository root.
+        type: string
+        default: "."
+      exclude:
+        description: Newline-separated globs, relative to the repository root, of paths every check skips.
+        type: string
+        default: ""
+      runs-on:
+        description: Runner label for every job.
+        type: string
+        default: ubuntu-latest
+
+      hygiene:
+        description: File hygiene (conflict markers, whitespace, line endings, size, case clashes, JSON/TOML syntax).
+        type: boolean
+        default: true
+      max-file-size-kb:
+        description: Largest tracked file hygiene allows, in KiB. Lock files are exempt.
+        type: number
+        default: 1024
+      secret-scan:
+        description: Secret scan with gitleaks.
+        type: boolean
+        default: true
+      secret-scan-full-history:
+        description: Scan the whole history on every run instead of only the pushed or pull-request commits.
+        type: boolean
+        default: false
+      dependency-scan:
+        description: Known-vulnerability scan of lock files with osv-scanner.
+        type: boolean
+        default: true
+      sast:
+        description: Static analysis with Semgrep CE.
+        type: boolean
+        default: true
+      semgrep-config:
+        description: Space-separated Semgrep configs (registry rulesets or paths in the repository).
+        type: string
+        default: p/default
+      workflow-lint:
+        description: Lint GitHub Actions workflows with actionlint and zizmor.
+        type: boolean
+        default: true
+      pre-commit:
+        description: Run the repository's .pre-commit-config.yaml, when it has one.
+        type: boolean
+        default: true
+      pre-commit-skip:
+        description: Comma-separated pre-commit hook ids to skip (the SKIP variable).
+        type: string
+        default: ""
+
+      python:
+        description: Python checks.
+        type: boolean
+        default: true
+      python-versions:
+        description: JSON list of Python versions to test. Versions outside a project's requires-python are dropped.
+        type: string
+        default: '["3.11", "3.12", "3.13", "3.14"]'
+      python-sync-args:
+        description: Extra arguments for uv sync in uv projects.
+        type: string
+        default: --all-extras
+      pytest-args:
+        description: Extra arguments for pytest.
+        type: string
+        default: ""
+      mypy:
+        description: Run mypy on projects that configure it.
+        type: boolean
+        default: true
+      python-build:
+        description: Build the wheel and sdist, check them with twine, and import the wheel in a clean virtualenv.
+        type: boolean
+        default: true
+      python-import-names:
+        description: Space-separated modules to import from the built wheel. Empty means every top-level module in it.
+        type: string
+        default: ""
+      uv-version:
+        description: uv version.
+        type: string
+        default: "0.14.0"
+
+      go:
+        description: Go checks.
+        type: boolean
+        default: true
+      go-version:
+        description: Go version for setup-go, or "go.mod" to use each module's go directive.
+        type: string
+        default: stable
+      golangci-lint:
+        description: Run golangci-lint (the repository's config when it has one).
+        type: boolean
+        default: true
+      govulncheck:
+        description: Run govulncheck.
+        type: boolean
+        default: true
+      go-test-args:
+        description: Extra arguments for go test.
+        type: string
+        default: -race
+
+      rust:
+        description: Rust checks.
+        type: boolean
+        default: true
+      rust-toolchain:
+        description: Rust toolchain. Empty means the crate's rust-toolchain(.toml), else stable.
+        type: string
+        default: ""
+      cargo-args:
+        description: Extra arguments for cargo clippy, test and build.
+        type: string
+        default: --all-features
+    outputs:
+      python:
+        description: JSON list of the Python projects found.
+        value: ${{ jobs.detect.outputs.python }}
+      go:
+        description: JSON list of the Go modules found.
+        value: ${{ jobs.detect.outputs.go }}
+      rust:
+        description: JSON list of the Rust crates and workspaces found.
+        value: ${{ jobs.detect.outputs.rust }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  detect:
+    name: detect
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.detect.outputs.python }}
+      python-matrix: ${{ steps.detect.outputs.python-matrix }}
+      python-lint: ${{ steps.detect.outputs.python-lint }}
+      go: ${{ steps.detect.outputs.go }}
+      rust: ${{ steps.detect.outputs.rust }}
+      pre-commit: ${{ steps.detect.outputs.pre-commit }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        env:
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "$WORKFLOW_REPOSITORY" ] || [ -z "$WORKFLOW_SHA" ] || [ ! -f .sekisho/tools.lock ]; then
+            echo "::error::Could not check out sekisho itself (repository '$WORKFLOW_REPOSITORY', commit '$WORKFLOW_SHA')."
+            exit 1
+          fi
+          mv .sekisho "$RUNNER_TEMP/sekisho"
+          echo "sekisho $WORKFLOW_REPOSITORY@$WORKFLOW_SHA"
+      - name: Detect projects
+        id: detect
+        env:
+          SEKISHO_WORKDIR: ${{ inputs.working-directory }}
+          SEKISHO_EXCLUDE: ${{ inputs.exclude }}
+          SEKISHO_PYTHON_VERSIONS: ${{ inputs.python-versions }}
+        run: python3 "$RUNNER_TEMP/sekisho/scripts/detect.py"
+
+  hygiene:
+    name: hygiene
+    if: inputs.hygiene
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Check file hygiene
+        env:
+          EXCLUDE: ${{ inputs.exclude }}
+          MAX_KB: ${{ inputs.max-file-size-kb }}
+        run: |
+          args=()
+          while IFS= read -r pattern; do
+            if [ -n "$pattern" ]; then args+=(--exclude "$pattern"); fi
+          done <<<"$EXCLUDE"
+          python3 "$RUNNER_TEMP/sekisho/scripts/hygiene.py" --max-kb "$MAX_KB" "${args[@]}"
+
+  secrets:
+    name: secrets
+    if: inputs.secret-scan
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Install gitleaks
+        run: bash "$RUNNER_TEMP/sekisho/scripts/install-tool.sh" gitleaks
+      - name: Scan for secrets
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+          FULL_HISTORY: ${{ inputs.secret-scan-full-history }}
+        run: |
+          range=""
+          if [ "$FULL_HISTORY" != true ]; then
+            case "$EVENT" in
+              pull_request | pull_request_target)
+                range="$PR_BASE..$PR_HEAD"
+                ;;
+              push)
+                # A new branch or a force push has no usable "before": scan everything.
+                if [ -n "$PUSH_BEFORE" ] && [ "${PUSH_BEFORE//0/}" != "" ] \
+                  && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+                  range="$PUSH_BEFORE..$PUSH_AFTER"
+                fi
+                ;;
+            esac
+          fi
+          if [ -n "$range" ]; then
+            echo "Scanning commits $range"
+            gitleaks git --redact --no-banner --verbose --log-opts="$range" .
+          else
+            echo "Scanning the full history"
+            gitleaks git --redact --no-banner --verbose .
+          fi
+
+  dependencies:
+    name: dependencies
+    if: inputs.dependency-scan
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Install osv-scanner
+        run: bash "$RUNNER_TEMP/sekisho/scripts/install-tool.sh" osv-scanner
+      - name: Scan lock files for known vulnerabilities
+        env:
+          WORKDIR: ${{ inputs.working-directory }}
+          EXCLUDE: ${{ inputs.exclude }}
+        run: |
+          args=()
+          while IFS= read -r pattern; do
+            if [ -n "$pattern" ]; then args+=(--x-exclude "g:$pattern"); fi
+          done <<<"$EXCLUDE"
+          status=0
+          osv-scanner scan source --recursive "${args[@]}" "$WORKDIR" || status=$?
+          if [ "$status" -eq 128 ]; then
+            echo "::notice::No lock files found under $WORKDIR; nothing to scan."
+            exit 0
+          fi
+          exit "$status"
+
+  sast:
+    name: sast
+    if: inputs.sast
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Run Semgrep CE
+        env:
+          WORKDIR: ${{ inputs.working-directory }}
+          CONFIGS: ${{ inputs.semgrep-config }}
+          EXCLUDE: ${{ inputs.exclude }}
+        run: |
+          image="$(awk '/^FROM / { print $2; exit }' "$RUNNER_TEMP/sekisho/tools/semgrep/Dockerfile")"
+          args=()
+          read -ra configs <<<"$CONFIGS"
+          for config in "${configs[@]}"; do args+=(--config "$config"); done
+          while IFS= read -r pattern; do
+            if [ -n "$pattern" ]; then args+=(--exclude "$pattern"); fi
+          done < <(printf '%s\n' "$EXCLUDE"; python3 "$RUNNER_TEMP/sekisho/scripts/list_generated.py")
+          docker run --rm \
+            --volume "$PWD:/src" --workdir /src \
+            --env SEMGREP_SEND_METRICS=off --env SEMGREP_ENABLE_VERSION_CHECK=0 \
+            "$image" \
+            semgrep scan --error --metrics=off --disable-version-check "${args[@]}" "$WORKDIR"
+
+  workflows:
+    name: workflows
+    if: inputs.workflow-lint
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Find workflows
+        id: find
+        run: |
+          if compgen -G ".github/workflows/*.y*ml" >/dev/null; then
+            echo "found=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::No workflows under .github/workflows; nothing to lint."
+          fi
+      - name: Install actionlint and zizmor
+        if: steps.find.outputs.found == 'true'
+        run: |
+          bash "$RUNNER_TEMP/sekisho/scripts/install-tool.sh" actionlint
+          bash "$RUNNER_TEMP/sekisho/scripts/install-tool.sh" zizmor
+      - name: actionlint
+        if: steps.find.outputs.found == 'true'
+        run: actionlint -color
+      - name: zizmor
+        if: ${{ !cancelled() && steps.find.outputs.found == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: zizmor --persona=regular .
+
+  pre-commit:
+    name: pre-commit
+    needs: detect
+    if: inputs.pre-commit && needs.detect.outputs.pre-commit == 'true'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ inputs.uv-version }}
+          enable-cache: false
+      - name: Install pre-commit
+        run: UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/sekisho-tools" uv sync --project "$RUNNER_TEMP/sekisho/tools/python" --locked --quiet
+      - name: Cache hook environments
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Run pre-commit
+        env:
+          SKIP: ${{ inputs.pre-commit-skip }}
+        run: '"$RUNNER_TEMP/sekisho-tools/bin/pre-commit" run --all-files --show-diff-on-failure --color=always'
+
+  python-lint:
+    name: python lint (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.python && needs.detect.outputs.python-lint != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.python-lint) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ inputs.uv-version }}
+          enable-cache: true
+      - name: Install ruff and mypy
+        run: UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/sekisho-tools" uv sync --project "$RUNNER_TEMP/sekisho/tools/python" --locked --quiet
+      - name: ruff check
+        if: matrix.project.ruff
+        run: '"$RUNNER_TEMP/sekisho-tools/bin/ruff" check --output-format=github .'
+      - name: ruff format
+        if: ${{ !cancelled() && matrix.project.ruff }}
+        run: '"$RUNNER_TEMP/sekisho-tools/bin/ruff" format --check --diff .'
+      - name: Install the project
+        id: env
+        if: ${{ !cancelled() && matrix.project.mypy && inputs.mypy }}
+        env:
+          PYTHON_VERSION: ${{ matrix.project.python }}
+          MANAGER: ${{ matrix.project.manager }}
+          LOCKED: ${{ matrix.project.locked }}
+          WORKSPACE: ${{ matrix.project.workspace }}
+          SYNC_ARGS: ${{ inputs.python-sync-args }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/python-env.sh"
+      - name: mypy
+        if: ${{ !cancelled() && steps.env.outcome == 'success' }}
+        env:
+          TARGETS: ${{ matrix.project.mypy-targets }}
+        run: |
+          read -ra targets <<<"$TARGETS"
+          # The project's own mypy when it depends on one, else sekisho's pinned mypy.
+          if [ -x .venv/bin/mypy ]; then
+            .venv/bin/mypy "${targets[@]}"
+          else
+            "$RUNNER_TEMP/sekisho-tools/bin/mypy" --python-executable .venv/bin/python --exclude '(^|/)\.venv/' "${targets[@]}"
+          fi
+
+  python-test:
+    name: python test (${{ matrix.project.dir }}, ${{ matrix.project.python }})
+    needs: detect
+    if: inputs.python && needs.detect.outputs.python-matrix != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.python-matrix) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ inputs.uv-version }}
+          enable-cache: true
+      - name: Install the project
+        env:
+          PYTHON_VERSION: ${{ matrix.project.python }}
+          MANAGER: ${{ matrix.project.manager }}
+          LOCKED: ${{ matrix.project.locked }}
+          WORKSPACE: ${{ matrix.project.workspace }}
+          SYNC_ARGS: ${{ inputs.python-sync-args }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/python-env.sh"
+      - name: pytest
+        env:
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+        run: |
+          if [ ! -x .venv/bin/pytest ]; then
+            echo "::notice::pytest is not a dependency of ${PWD##*/}; no tests to run."
+            exit 0
+          fi
+          read -ra args <<<"$PYTEST_ARGS"
+          status=0
+          .venv/bin/python -m pytest "${args[@]}" || status=$?
+          if [ "$status" -eq 5 ]; then
+            echo "::notice::pytest collected no tests."
+            exit 0
+          fi
+          exit "$status"
+
+  python-build:
+    name: python build (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.python && inputs.python-build && needs.detect.outputs.python != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.python) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ inputs.uv-version }}
+          enable-cache: true
+      - name: Install twine
+        run: UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/sekisho-tools" uv sync --project "$RUNNER_TEMP/sekisho/tools/python" --locked --quiet
+      - name: Build
+        env:
+          PYTHON_VERSION: ${{ matrix.project.build-python }}
+        run: uv build --python "$PYTHON_VERSION" --out-dir "$RUNNER_TEMP/dist"
+      - name: twine check
+        run: '"$RUNNER_TEMP/sekisho-tools/bin/twine" check "$RUNNER_TEMP"/dist/*'
+      - name: Install the wheel in a clean virtualenv and import it
+        env:
+          PYTHON_VERSION: ${{ matrix.project.build-python }}
+          IMPORT_NAMES: ${{ inputs.python-import-names }}
+        run: |
+          wheel="$(find "$RUNNER_TEMP/dist" -name '*.whl' | head -n 1)"
+          if [ -z "$wheel" ]; then
+            echo "::error::uv build produced no wheel"
+            exit 1
+          fi
+          uv venv --python "$PYTHON_VERSION" "$RUNNER_TEMP/clean"
+          uv pip install --python "$RUNNER_TEMP/clean" "$wheel"
+          if [ -n "$IMPORT_NAMES" ]; then
+            read -ra names <<<"$IMPORT_NAMES"
+          else
+            mapfile -t names < <(python3 "$RUNNER_TEMP/sekisho/scripts/wheel_modules.py" "$wheel")
+          fi
+          if [ "${#names[@]}" -eq 0 ]; then
+            echo "::warning::No importable top-level module found in ${wheel##*/}"
+          fi
+          # -I keeps the source tree off sys.path, so only the installed wheel is imported.
+          cd "$RUNNER_TEMP"
+          for name in "${names[@]}"; do
+            echo "import $name"
+            "$RUNNER_TEMP/clean/bin/python" -I -c 'import importlib, sys; importlib.import_module(sys.argv[1])' "$name"
+          done
+
+  go:
+    name: go (${{ matrix.module.dir }})
+    needs: detect
+    if: inputs.go && needs.detect.outputs.go != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.detect.outputs.go) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.module.dir }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up Go
+        id: setup
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ inputs.go-version != 'go.mod' && inputs.go-version || '' }}
+          go-version-file: ${{ inputs.go-version == 'go.mod' && format('{0}/go.mod', matrix.module.dir) || '' }}
+          cache: ${{ matrix.module.sum }}
+          cache-dependency-path: ${{ matrix.module.dir }}/go.sum
+      - name: Install golangci-lint and govulncheck
+        run: |
+          bash "$RUNNER_TEMP/sekisho/scripts/install-tool.sh" golangci-lint
+          bash "$RUNNER_TEMP/sekisho/scripts/install-tool.sh" govulncheck
+      - name: gofmt
+        run: |
+          mapfile -t files < <(git ls-files '*.go' ':!:vendor/**')
+          if [ "${#files[@]}" -eq 0 ]; then exit 0; fi
+          unformatted="$(gofmt -l "${files[@]}")"
+          if [ -n "$unformatted" ]; then
+            echo "::error::Files need gofmt:"
+            echo "$unformatted"
+            gofmt -d "${files[@]}"
+            exit 1
+          fi
+      - name: go vet
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: go vet ./...
+      - name: golangci-lint
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && inputs.golangci-lint }}
+        run: golangci-lint run ./...
+      - name: govulncheck
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && inputs.govulncheck }}
+        run: govulncheck ./...
+      - name: go test
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          GO_TEST_ARGS: ${{ inputs.go-test-args }}
+        run: |
+          read -ra args <<<"$GO_TEST_ARGS"
+          go test "${args[@]}" ./...
+      - name: go build
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: go build ./...
+
+  rust:
+    name: rust (${{ matrix.crate.dir }})
+    needs: detect
+    if: inputs.rust && needs.detect.outputs.rust != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.detect.outputs.rust) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.crate.dir }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up the toolchain
+        id: toolchain
+        env:
+          TOOLCHAIN: ${{ inputs.rust-toolchain }}
+        run: |
+          if [ -n "$TOOLCHAIN" ]; then
+            toolchain="$TOOLCHAIN"
+            rustup toolchain install "$toolchain" --profile minimal --component rustfmt,clippy --no-self-update
+          elif [ -f rust-toolchain.toml ] || [ -f rust-toolchain ]; then
+            rustup toolchain install
+            toolchain="$(rustup show active-toolchain | cut -d' ' -f1)"
+            rustup component add rustfmt clippy --toolchain "$toolchain"
+          else
+            toolchain=stable
+            rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          fi
+          echo "name=$toolchain" >>"$GITHUB_OUTPUT"
+      - name: Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ matrix.crate.dir }}
+      - name: cargo fmt
+        env:
+          TOOLCHAIN: ${{ steps.toolchain.outputs.name }}
+        run: cargo "+$TOOLCHAIN" fmt --all --check
+      - name: cargo clippy
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        env:
+          TOOLCHAIN: ${{ steps.toolchain.outputs.name }}
+          LOCKED: ${{ matrix.crate.locked && '--locked' || '' }}
+          CARGO_ARGS: ${{ inputs.cargo-args }}
+        run: |
+          read -ra args <<<"$LOCKED $CARGO_ARGS"
+          cargo "+$TOOLCHAIN" clippy --workspace --all-targets "${args[@]}" -- -D warnings
+      - name: cargo test
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        env:
+          TOOLCHAIN: ${{ steps.toolchain.outputs.name }}
+          LOCKED: ${{ matrix.crate.locked && '--locked' || '' }}
+          CARGO_ARGS: ${{ inputs.cargo-args }}
+        run: |
+          read -ra args <<<"$LOCKED $CARGO_ARGS"
+          cargo "+$TOOLCHAIN" test --workspace "${args[@]}"
+      - name: cargo build
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        env:
+          TOOLCHAIN: ${{ steps.toolchain.outputs.name }}
+          LOCKED: ${{ matrix.crate.locked && '--locked' || '' }}
+          CARGO_ARGS: ${{ inputs.cargo-args }}
+        run: |
+          read -ra args <<<"$LOCKED $CARGO_ARGS"
+          cargo "+$TOOLCHAIN" build --workspace "${args[@]}"
+
+  gate:
+    name: gate
+    if: always()
+    needs:
+      - detect
+      - hygiene
+      - secrets
+      - dependencies
+      - sast
+      - workflows
+      - pre-commit
+      - python-lint
+      - python-test
+      - python-build
+      - go
+      - rust
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    steps:
+      - name: Every check passed or was skipped
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<<"$RESULTS" | sort | column -t -s $'\t'
+          if jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' <<<"$RESULTS" >/dev/null; then
+            echo "::error::One or more sekisho checks failed."
+            exit 1
+          fi
