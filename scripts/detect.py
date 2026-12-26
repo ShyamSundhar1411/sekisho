@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Find the Python, Go and Rust projects under a directory and print the job
-matrices the sekisho workflow runs over.
+"""Find the projects under a directory, in every language sekisho checks, and
+print the job matrices the sekisho workflow runs over.
 
 Projects are found from tracked files (`git ls-files`), so anything ignored by
 git (virtualenvs, build output) is never picked up. Configuration comes from
@@ -168,15 +168,158 @@ def mypy_targets(directory: str, config: dict) -> list[str]:
     return ["src"] if os.path.isdir(os.path.join(directory, "src")) else ["."]
 
 
+MANIFESTS = (
+    "pyproject.toml", "go.mod", "Cargo.toml",
+    "package.json", "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+    "Gemfile", "composer.json", "mix.exs", "Package.swift", "CMakeLists.txt", "pubspec.yaml",
+)
+DOTNET_SUFFIXES = (".sln", ".slnx", ".csproj", ".fsproj", ".vbproj")
+NODE_LOCKS = {
+    "package-lock.json": "npm",
+    "npm-shrinkwrap.json": "npm",
+    "pnpm-lock.yaml": "pnpm",
+    "yarn.lock": "yarn",
+    "bun.lock": "bun",
+    "bun.lockb": "bun",
+}
+
+
+def roots(directories: list[str]) -> list[str]:
+    """The directories not inside another one: multi-module builds run from their root."""
+    found = sorted(set(directories))
+    return [d for d in found if not any(o != d and under(d, o) for o in found)]
+
+
+def exists(directory: str, *names: str) -> str:
+    """The first of names present in directory, or ""."""
+    for name in names:
+        if os.path.exists(os.path.join(directory, name)):
+            return name
+    return ""
+
+
+def read_text(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def node_projects(directories: list[str]) -> list[dict]:
+    """Packages with their own lock file, plus lock-less ones outside any locked
+    tree. Workspace members share the root's lock file, so the root covers them."""
+    locked = [d for d in directories if exists(d, *NODE_LOCKS)]
+    projects = []
+    for d in sorted(directories):
+        lock = exists(d, *NODE_LOCKS)
+        if not lock and any(under(d, root) for root in locked):
+            continue
+        try:
+            package = json.loads(read_text(os.path.join(d, "package.json")) or "{}")
+        except json.JSONDecodeError:
+            package = {}
+        declared = str(package.get("packageManager", "")).split("@")[0]
+        manager = NODE_LOCKS.get(lock) or (declared if declared in {"npm", "pnpm", "yarn", "bun"} else "npm")
+        projects.append(
+            {
+                "dir": d,
+                "manager": manager,
+                "locked": bool(lock),
+                "version-file": exists(d, ".nvmrc", ".node-version"),
+            }
+        )
+    return projects
+
+
+def other_languages(manifests: dict[str, list[str]], dotnet_files: dict[str, list[str]]) -> dict:
+    gradle = roots(
+        manifests["build.gradle"]
+        + manifests["build.gradle.kts"]
+        + manifests["settings.gradle"]
+        + manifests["settings.gradle.kts"]
+    )
+    maven = [d for d in roots(manifests["pom.xml"]) if not any(under(d, g) for g in gradle)]
+    java = [
+        {"dir": d, "tool": "gradle", "wrapper": bool(exists(d, "gradlew"))} for d in gradle
+    ] + [{"dir": d, "tool": "maven", "wrapper": bool(exists(d, "mvnw"))} for d in maven]
+    for entry in java:
+        entry["version-file"] = exists(entry["dir"], ".java-version", ".sdkmanrc")
+    java.sort(key=lambda e: e["dir"])
+
+    dotnet = []
+    for d in roots(list(dotnet_files)):
+        names = sorted(dotnet_files[d])
+        solutions = [n for n in names if n.endswith((".sln", ".slnx"))]
+        candidates = solutions or names
+        dotnet.append(
+            {
+                "dir": d,
+                # dotnet refuses to guess between several solutions or projects in one folder.
+                "target": candidates[0] if len(candidates) == 1 else "",
+                "global-json": bool(exists(d, "global.json")),
+            }
+        )
+
+    elixir = []
+    for d in roots(manifests["mix.exs"]):
+        versions = read_text(os.path.join(d, ".tool-versions"))
+        elixir.append(
+            {
+                "dir": d,
+                "version-file": ".tool-versions"
+                if re.search(r"^erlang\s", versions, re.M) and re.search(r"^elixir\s", versions, re.M)
+                else "",
+            }
+        )
+
+    dart = []
+    for d in sorted(manifests["pubspec.yaml"]):
+        pubspec = read_text(os.path.join(d, "pubspec.yaml"))
+        if re.search(r"^resolution:\s*workspace\s*$", pubspec, re.M):
+            continue  # a pub workspace member, checked from the workspace root
+        dart.append(
+            {
+                "dir": d,
+                "flutter": bool(re.search(r"^\s+sdk:\s*flutter\s*$", pubspec, re.M)),
+                "tests": os.path.isdir(os.path.join(d, "test")),
+            }
+        )
+
+    return {
+        "node": node_projects(manifests["package.json"]),
+        "java": java,
+        "dotnet": dotnet,
+        "ruby": [
+            {"dir": d, "version-file": exists(d, ".ruby-version", ".tool-versions", "mise.toml")}
+            for d in sorted(manifests["Gemfile"])
+        ],
+        "php": [
+            {"dir": d, "version-file": exists(d, ".php-version")} for d in sorted(manifests["composer.json"])
+        ],
+        "elixir": elixir,
+        "swift": [
+            {"dir": d, "tests": os.path.isdir(os.path.join(d, "Tests"))} for d in sorted(manifests["Package.swift"])
+        ],
+        "cmake": [{"dir": d} for d in roots(manifests["CMakeLists.txt"])],
+        "dart": dart,
+    }
+
+
 def detect(workdir: str, exclude: list[str], python_versions: list[str], repo_root: str = ".") -> dict:
     workdir = os.path.normpath(workdir)
     files = tracked_files(workdir)
-    manifests: dict[str, list[str]] = {"pyproject.toml": [], "go.mod": [], "Cargo.toml": []}
+    manifests: dict[str, list[str]] = {name: [] for name in MANIFESTS}
+    dotnet_files: dict[str, list[str]] = {}
     for f in files:
         name = PurePosixPath(f).name
         directory = str(PurePosixPath(f).parent) or "."
-        if name in manifests and not skipped(directory) and not excluded(directory, exclude):
+        if skipped(directory) or excluded(directory, exclude):
+            continue
+        if name in manifests:
             manifests[name].append(directory)
+        elif name.endswith(DOTNET_SUFFIXES):
+            dotnet_files.setdefault(directory, []).append(name)
 
     precommit = os.path.isfile(os.path.join(repo_root, ".pre-commit-config.yaml"))
 
@@ -253,8 +396,12 @@ def detect(workdir: str, exclude: list[str], python_versions: list[str], repo_ro
         "python-build": python_build,
         "go": go,
         "rust": rust,
+        **other_languages(manifests, dotnet_files),
         "pre-commit": precommit,
     }
+
+
+LANGUAGES = ("python", "go", "rust", "node", "java", "dotnet", "ruby", "php", "elixir", "swift", "cmake", "dart")
 
 
 def main() -> None:
@@ -270,7 +417,7 @@ def main() -> None:
 
     result = detect(workdir, exclude, python_versions)
     summary = []
-    for key in ("python", "go", "rust"):
+    for key in LANGUAGES:
         dirs = ", ".join(p["dir"] for p in result[key]) or "none"
         summary.append(f"{key}: {dirs}")
     summary.append(f"pre-commit config: {'yes' if result['pre-commit'] else 'no'}")

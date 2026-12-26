@@ -161,6 +161,90 @@ class DetectTest(unittest.TestCase):
             repo.write("pyproject.toml", '[project]\nname = "p"\n')
             self.assertEqual(self.run_detect(repo)["python-lint"], [])
 
+    def test_node_lock_files_pick_the_manager_and_cover_workspaces(self) -> None:
+        with GitRepo() as repo:
+            repo.write("web/package.json", '{"workspaces": ["packages/*"]}')
+            repo.write("web/pnpm-lock.yaml", "")
+            repo.write("web/packages/ui/package.json", "{}")
+            repo.write("docs/package.json", '{"packageManager": "yarn@4.5.0"}')
+            repo.write("docs/.nvmrc", "22\n")
+            repo.write("app/package.json", "{}")
+            repo.write("app/bun.lock", "")
+            repo.write("app/node_modules/dep/package.json", "{}")
+            result = self.run_detect(repo)["node"]
+        self.assertEqual(
+            [(p["dir"], p["manager"], p["locked"]) for p in result],
+            [("app", "bun", True), ("docs", "yarn", False), ("web", "pnpm", True)],
+        )
+        self.assertEqual(result[1]["version-file"], ".nvmrc")
+
+    def test_multi_module_builds_run_from_their_root(self) -> None:
+        with GitRepo() as repo:
+            repo.write("pom.xml", "<project/>")
+            repo.write("core/pom.xml", "<project/>")
+            repo.write("android/settings.gradle.kts", "")
+            repo.write("android/app/build.gradle.kts", "")
+            repo.write("android/gradlew", "")
+            repo.write("native/CMakeLists.txt", "")
+            repo.write("native/src/CMakeLists.txt", "")
+            repo.write("umbrella/mix.exs", "")
+            repo.write("umbrella/apps/web/mix.exs", "")
+            result = self.run_detect(repo)
+        self.assertEqual(
+            [(j["dir"], j["tool"], j["wrapper"]) for j in result["java"]],
+            [(".", "maven", False), ("android", "gradle", True)],
+        )
+        self.assertEqual(result["cmake"], [{"dir": "native"}])
+        self.assertEqual([e["dir"] for e in result["elixir"]], ["umbrella"])
+
+    def test_gradle_wins_over_maven_in_the_same_tree(self) -> None:
+        with GitRepo() as repo:
+            repo.write("build.gradle", "")
+            repo.write("legacy/pom.xml", "<project/>")
+            result = self.run_detect(repo)["java"]
+        self.assertEqual([(j["dir"], j["tool"]) for j in result], [(".", "gradle")])
+
+    def test_dotnet_targets_the_one_solution(self) -> None:
+        with GitRepo() as repo:
+            repo.write("App.sln", "")
+            repo.write("src/App/App.csproj", "<Project/>")
+            repo.write("tools/A.csproj", "<Project/>")
+            repo.write("tools/B.fsproj", "<Project/>")
+            only_root = self.run_detect(repo)["dotnet"]
+            repo.write("Other.slnx", "")
+            ambiguous = self.run_detect(repo)["dotnet"]
+        self.assertEqual(only_root, [{"dir": ".", "target": "App.sln", "global-json": False}])
+        self.assertEqual(ambiguous[0]["target"], "")
+
+    def test_ruby_php_swift_and_dart(self) -> None:
+        with GitRepo() as repo:
+            repo.write("Gemfile", "")
+            repo.write(".ruby-version", "3.4\n")
+            repo.write("site/Gemfile", "")
+            repo.write("api/composer.json", "{}")
+            repo.write("Kit/Package.swift", "")
+            repo.write("Kit/Tests/KitTests/T.swift", "")
+            repo.write("mobile/pubspec.yaml", "name: m\ndependencies:\n  flutter:\n    sdk: flutter\n")
+            repo.write("mobile/test/a_test.dart", "")
+            repo.write("pkgs/shared/pubspec.yaml", "name: shared\nresolution: workspace\n")
+            result = self.run_detect(repo)
+        self.assertEqual(
+            result["ruby"], [{"dir": ".", "version-file": ".ruby-version"}, {"dir": "site", "version-file": ""}]
+        )
+        self.assertEqual(result["php"], [{"dir": "api", "version-file": ""}])
+        self.assertEqual(result["swift"], [{"dir": "Kit", "tests": True}])
+        self.assertEqual(result["dart"], [{"dir": "mobile", "flutter": True, "tests": True}])
+
+    def test_elixir_version_file_needs_erlang_and_elixir(self) -> None:
+        with GitRepo() as repo:
+            repo.write("mix.exs", "")
+            repo.write(".tool-versions", "elixir 1.18.4\n")
+            partial = self.run_detect(repo)["elixir"]
+            repo.write(".tool-versions", "erlang 28.1\nelixir 1.18.4\n")
+            full = self.run_detect(repo)["elixir"]
+        self.assertEqual(partial[0]["version-file"], "")
+        self.assertEqual(full[0]["version-file"], ".tool-versions")
+
 
 class HygieneTest(unittest.TestCase):
     def run_hygiene(self, repo: GitRepo, *args: str) -> tuple[int, str]:
