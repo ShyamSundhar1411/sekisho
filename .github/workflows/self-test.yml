@@ -51,6 +51,9 @@ jobs:
     name: ci
     # The documented form for a reusable workflow in the same repository and commit.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    with:
+      # sekisho's own tool pins are a uv project, not a fixture under test.
+      exclude: tools
     permissions:
       contents: read
 
