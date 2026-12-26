@@ -5,12 +5,14 @@
 #   ~/.sekisho/scripts/local.sh                  # every check that applies
 #   ~/.sekisho/scripts/local.sh secrets python   # only these groups
 #
-# Groups: hygiene secrets dependencies sast workflows pre-commit python go rust.
+# Groups: hygiene secrets dependencies sast workflows pre-commit python go rust
+# node java dotnet ruby php elixir swift cmake dart.
 # The same SEKISHO_* variables the scripts read in CI apply here, for example
 # SEKISHO_EXCLUDE=$'docs\nvendor'. Pinned tools are verified and cached in
 # ~/.cache/sekisho. Python checks run on one interpreter (the newest in
 # python-versions, or SEKISHO_PYTHON) and create .venv like uv sync does; Go
-# and Rust use the toolchains on your PATH.
+# and every other language use the toolchains on your PATH, and a group whose
+# toolchain is missing is skipped.
 set -uo pipefail
 
 checks="$(cd "$(dirname "${BASH_SOURCE[0]}")/checks" && pwd)"
@@ -76,6 +78,30 @@ for m in found["go"]:
 for c in found["rust"]:
     for step in ("fmt", "clippy", "test", "build"):
         line("rust", f"cargo {step} ({c['dir']})", c["dir"], "rust.sh", step, SEKISHO_LOCKED=c["locked"])
+steps = {
+    "node": ("install", "lint", "format", "typecheck", "test", "build"),
+    "java": ("build",),
+    "dotnet": ("restore", "format", "build", "test"),
+    "ruby": ("install", "lint", "test"),
+    "php": ("install", "syntax", "lint", "analyse", "test"),
+    "elixir": ("install", "format", "compile", "lint", "test"),
+    "swift": ("format", "build", "test"),
+    "cmake": ("format", "build", "test"),
+    "dart": ("install", "format", "analyze", "test"),
+}
+for lang, names in steps.items():
+    for p in found[lang]:
+        env = {}
+        if lang == "node":
+            env = dict(SEKISHO_NODE_MANAGER=p["manager"], SEKISHO_LOCKED=p["locked"])
+        elif lang == "java":
+            env = dict(SEKISHO_JAVA_TOOL=p["tool"])
+        elif lang == "dotnet" and p["target"]:
+            env = dict(SEKISHO_DOTNET_TARGET=p["target"])
+        elif lang == "dart":
+            env = dict(SEKISHO_FLUTTER=p["flutter"])
+        for step in names:
+            line(lang, f"{lang} {step} ({p['dir']})", p["dir"], f"{lang}.sh", step, **env)
 EOF
 )" || exit 2
 
@@ -84,9 +110,26 @@ failed=0
 while IFS=$'\t' read -r group label dir script step pairs; do
   wanted "$group" || continue
   case "$group" in
-    go) command -v go >/dev/null 2>&1 || { results+=("skip  $label (go is not installed)"); continue; } ;;
-    rust) command -v cargo >/dev/null 2>&1 || { results+=("skip  $label (cargo is not installed)"); continue; } ;;
+    go) tool=go ;;
+    rust) tool=cargo ;;
+    node) tool=node ;;
+    java) if [[ "$pairs" == *gradle* ]]; then tool=gradle; else tool=mvn; fi ;;
+    dotnet) tool=dotnet ;;
+    ruby) tool=bundle ;;
+    php) tool=composer ;;
+    elixir) tool=mix ;;
+    swift) tool=swift ;;
+    cmake) tool=cmake ;;
+    dart) if [[ "$pairs" == *SEKISHO_FLUTTER=true* ]]; then tool=flutter; else tool=dart; fi ;;
+    *) tool="" ;;
   esac
+  # A wrapper script in the project stands in for an installed Gradle or Maven.
+  if [ "$tool" = gradle ] && [ -f "$dir/gradlew" ]; then tool=""; fi
+  if [ "$tool" = mvn ] && [ -f "$dir/mvnw" ]; then tool=""; fi
+  if [ -n "$tool" ] && ! command -v "$tool" >/dev/null 2>&1; then
+    results+=("skip  $label ($tool is not installed)")
+    continue
+  fi
   printf '\n\033[1m=== %s\033[0m\n' "$label"
   read -ra assignments <<<"$pairs"
   if (cd "$dir" && env ${assignments[@]+"${assignments[@]}"} bash "$checks/$script" ${step:+"$step"}); then
