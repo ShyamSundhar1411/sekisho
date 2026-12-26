@@ -18,6 +18,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import detect  # noqa: E402
+import gate  # noqa: E402
 import hygiene  # noqa: E402
 import sarif_annotate  # noqa: E402
 import wheel_modules  # noqa: E402
@@ -238,6 +239,55 @@ class WheelModulesTest(unittest.TestCase):
                 ):
                     archive.writestr(name, "")
             self.assertEqual(wheel_modules.modules(str(wheel)), ["demo", "fast", "nspkg", "single"])
+
+
+class GateTest(unittest.TestCase):
+    def needs(self, **results: str) -> dict:
+        return {job: {"result": result, "outputs": {}} for job, result in results.items()}
+
+    def test_success_and_skipped_pass(self) -> None:
+        passed, _ = gate.decide(self.needs(lint="success", go="skipped"), set(), set())
+        self.assertTrue(passed)
+
+    def test_failure_and_cancelled_block(self) -> None:
+        for result in ("failure", "cancelled"):
+            passed, rows = gate.decide(self.needs(lint="success", e2e=result), set(), set())
+            self.assertFalse(passed, result)
+            self.assertIn(("e2e", result, "blocks"), rows)
+
+    def test_allowed_failure(self) -> None:
+        passed, rows = gate.decide(self.needs(lint="success", nightly="failure"), {"nightly"}, set())
+        self.assertTrue(passed)
+        self.assertIn(("nightly", "failure", "allowed to fail"), rows)
+
+    def test_must_run_blocks_a_skip(self) -> None:
+        passed, _ = gate.decide(self.needs(sekisho="skipped"), set(), {"sekisho"})
+        self.assertFalse(passed)
+
+    def test_unknown_names_block(self) -> None:
+        # A typo in allowed-failures or must-run would otherwise go unnoticed.
+        passed, rows = gate.decide(self.needs(lint="success"), {"lnit"}, set())
+        self.assertFalse(passed)
+        self.assertEqual(rows[-1][0], "lnit")
+
+    def test_names_accept_commas_spaces_and_newlines(self) -> None:
+        self.assertEqual(gate.names("a, b\nc  d,"), {"a", "b", "c", "d"})
+
+    def test_main_writes_the_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary.md"
+            env = {
+                "SEKISHO_NEEDS": '{"lint": {"result": "failure"}}',
+                "GITHUB_STEP_SUMMARY": str(summary),
+                "SEKISHO_GATE_TITLE": "checks",
+            }
+            with unittest.mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(gate.main(), 1)
+            self.assertIn("### checks: failed", summary.read_text())
+
+    def test_main_rejects_an_empty_needs(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {"SEKISHO_NEEDS": "{}"}), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.main(), 1)
 
 
 class SarifAnnotateTest(unittest.TestCase):
