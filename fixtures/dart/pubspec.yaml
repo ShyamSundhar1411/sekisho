@@ -1,0 +1,7 @@
+name: sekisho_fixture
+description: A small Dart package sekisho checks in its self-test.
+version: 0.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0

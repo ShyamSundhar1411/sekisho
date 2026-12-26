@@ -69,10 +69,28 @@ jobs:
           PYTHON: ${{ needs.ci.outputs.python }}
           GO: ${{ needs.ci.outputs.go }}
           RUST: ${{ needs.ci.outputs.rust }}
+          NODE: ${{ needs.ci.outputs.node }}
+          JAVA: ${{ needs.ci.outputs.java }}
+          DOTNET: ${{ needs.ci.outputs.dotnet }}
+          RUBY: ${{ needs.ci.outputs.ruby }}
+          PHP: ${{ needs.ci.outputs.php }}
+          ELIXIR: ${{ needs.ci.outputs.elixir }}
+          SWIFT: ${{ needs.ci.outputs.swift }}
+          CMAKE: ${{ needs.ci.outputs.cmake }}
+          DART: ${{ needs.ci.outputs.dart }}
         run: |
           jq -e 'map(.dir) == ["fixtures/python"]' <<<"$PYTHON"
           jq -e 'map(.dir) == ["fixtures/go"]' <<<"$GO"
           jq -e 'map(.dir) == ["fixtures/rust"]' <<<"$RUST"
+          jq -e 'map(.dir) == ["fixtures/node"]' <<<"$NODE"
+          jq -e 'map(.dir) == ["fixtures/gradle", "fixtures/java"]' <<<"$JAVA"
+          jq -e 'map(.dir) == ["fixtures/dotnet"]' <<<"$DOTNET"
+          jq -e 'map(.dir) == ["fixtures/ruby"]' <<<"$RUBY"
+          jq -e 'map(.dir) == ["fixtures/php"]' <<<"$PHP"
+          jq -e 'map(.dir) == ["fixtures/elixir"]' <<<"$ELIXIR"
+          jq -e 'map(.dir) == ["fixtures/swift"]' <<<"$SWIFT"
+          jq -e 'map(.dir) == ["fixtures/cmake"]' <<<"$CMAKE"
+          jq -e 'map(.dir) == ["fixtures/dart"]' <<<"$DART"
 
   negative:
     name: checks fail on defects

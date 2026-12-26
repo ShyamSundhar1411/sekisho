@@ -1,0 +1,11 @@
+{
+  "name": "sekisho-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "node --check src/greet.js",
+    "test": "node --test",
+    "build": "node src/build.js"
+  }
+}

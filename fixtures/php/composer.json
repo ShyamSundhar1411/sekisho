@@ -1,0 +1,14 @@
+{
+    "name": "sekisho/fixture",
+    "description": "A small PHP package sekisho checks in its self-test.",
+    "type": "library",
+    "license": "MIT",
+    "autoload": {
+        "psr-4": {
+            "Fixture\\": "src/"
+        }
+    },
+    "scripts": {
+        "test": "php tests/GreeterTest.php"
+    }
+}

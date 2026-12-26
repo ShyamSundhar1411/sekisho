@@ -9,3 +9,15 @@ build/
 .pytest_cache/
 target/
 .DS_Store
+node_modules/
+.build/
+.swiftpm/
+.gradle/
+bin/
+obj/
+_build/
+deps/
+.dart_tool/
+.bundle/
+fixtures/php/vendor/
+fixtures/php/composer.lock
