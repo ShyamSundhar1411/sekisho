@@ -132,6 +132,94 @@ on:
         description: Extra arguments for cargo clippy, test and build.
         type: string
         default: --all-features
+      node:
+        description: Run the JavaScript and TypeScript checks.
+        type: boolean
+        default: true
+      node-version:
+        description: Node.js version. Empty means the package's .nvmrc or .node-version, else the latest LTS.
+        type: string
+        default: ""
+      java:
+        description: Run the Java and Kotlin checks (Gradle or Maven).
+        type: boolean
+        default: true
+      java-version:
+        description: JDK version. Empty means the project's .java-version or .sdkmanrc, else 21.
+        type: string
+        default: ""
+      java-distribution:
+        description: JDK distribution for actions/setup-java.
+        type: string
+        default: temurin
+      java-args:
+        description: Extra arguments for gradle build or mvn verify.
+        type: string
+        default: ""
+      dotnet:
+        description: Run the .NET checks.
+        type: boolean
+        default: true
+      dotnet-version:
+        description: .NET SDK version when the project has no global.json.
+        type: string
+        default: 10.0.x
+      dotnet-format:
+        description: Run dotnet format --verify-no-changes.
+        type: boolean
+        default: true
+      ruby:
+        description: Run the Ruby checks.
+        type: boolean
+        default: true
+      ruby-version:
+        description: Ruby version when the project has no .ruby-version, .tool-versions or mise.toml.
+        type: string
+        default: ruby
+      php:
+        description: Run the PHP checks.
+        type: boolean
+        default: true
+      php-version:
+        description: PHP version when the project has no .php-version.
+        type: string
+        default: latest
+      elixir:
+        description: Run the Elixir checks.
+        type: boolean
+        default: true
+      elixir-version:
+        description: Elixir version when the project's .tool-versions does not pin Erlang and Elixir.
+        type: string
+        default: latest
+      otp-version:
+        description: Erlang/OTP version, with elixir-version.
+        type: string
+        default: latest
+      swift:
+        description: Run the Swift checks.
+        type: boolean
+        default: true
+      cmake:
+        description: Run the C and C++ (CMake) checks.
+        type: boolean
+        default: true
+      cmake-args:
+        description: Extra arguments for the CMake configure step, e.g. -DBUILD_TESTING=ON.
+        type: string
+        default: ""
+      dart:
+        description: Run the Dart and Flutter checks.
+        type: boolean
+        default: true
+      dart-sdk:
+        description: Dart SDK channel or version.
+        type: string
+        default: stable
+      flutter-channel:
+        description: Flutter channel for Flutter packages.
+        type: string
+        default: stable
     outputs:
       python:
         description: JSON list of the Python projects found.
@@ -142,6 +230,33 @@ on:
       rust:
         description: JSON list of the Rust crates and workspaces found.
         value: ${{ jobs.detect.outputs.rust }}
+      node:
+        description: JSON list of the JavaScript and TypeScript packages found.
+        value: ${{ jobs.detect.outputs.node }}
+      java:
+        description: JSON list of the Java and Kotlin builds (Gradle or Maven) found.
+        value: ${{ jobs.detect.outputs.java }}
+      dotnet:
+        description: JSON list of the .NET solutions and projects found.
+        value: ${{ jobs.detect.outputs.dotnet }}
+      ruby:
+        description: JSON list of the Ruby projects found.
+        value: ${{ jobs.detect.outputs.ruby }}
+      php:
+        description: JSON list of the PHP packages found.
+        value: ${{ jobs.detect.outputs.php }}
+      elixir:
+        description: JSON list of the Elixir projects found.
+        value: ${{ jobs.detect.outputs.elixir }}
+      swift:
+        description: JSON list of the Swift packages found.
+        value: ${{ jobs.detect.outputs.swift }}
+      cmake:
+        description: JSON list of the CMake projects found.
+        value: ${{ jobs.detect.outputs.cmake }}
+      dart:
+        description: JSON list of the Dart and Flutter packages found.
+        value: ${{ jobs.detect.outputs.dart }}
 
 permissions:
   contents: read
@@ -162,6 +277,15 @@ jobs:
       python-build: ${{ steps.detect.outputs.python-build }}
       go: ${{ steps.detect.outputs.go }}
       rust: ${{ steps.detect.outputs.rust }}
+      node: ${{ steps.detect.outputs.node }}
+      java: ${{ steps.detect.outputs.java }}
+      dotnet: ${{ steps.detect.outputs.dotnet }}
+      ruby: ${{ steps.detect.outputs.ruby }}
+      php: ${{ steps.detect.outputs.php }}
+      elixir: ${{ steps.detect.outputs.elixir }}
+      swift: ${{ steps.detect.outputs.swift }}
+      cmake: ${{ steps.detect.outputs.cmake }}
+      dart: ${{ steps.detect.outputs.dart }}
       pre-commit: ${{ steps.detect.outputs.pre-commit }}
     steps:
       - name: Check out
@@ -609,6 +733,439 @@ jobs:
           SEKISHO_RUST_TOOLCHAIN: ${{ steps.toolchain.outputs.name }}
         run: bash "$RUNNER_TEMP/sekisho/scripts/checks/rust.sh" build
 
+  node:
+    name: node (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.node && needs.detect.outputs.node != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.node) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    env:
+      SEKISHO_NODE_MANAGER: ${{ matrix.project.manager }}
+      SEKISHO_LOCKED: ${{ matrix.project.locked }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version || (matrix.project.version-file == '' && 'lts/*' || '') }}
+          node-version-file: ${{ !inputs.node-version && matrix.project.version-file != '' && format('{0}/{1}', matrix.project.dir, matrix.project.version-file) || '' }}
+          package-manager-cache: false
+      - name: Set up Bun
+        if: matrix.project.manager == 'bun'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          no-cache: true
+      - name: Install dependencies
+        id: install
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/node.sh" install
+      - name: lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/node.sh" lint
+      - name: format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/node.sh" format
+      - name: typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/node.sh" typecheck
+      - name: test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/node.sh" test
+      - name: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/node.sh" build
+
+  java:
+    name: java (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.java && needs.detect.outputs.java != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.java) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    env:
+      SEKISHO_JAVA_TOOL: ${{ matrix.project.tool }}
+      SEKISHO_JAVA_ARGS: ${{ inputs.java-args }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: ${{ inputs.java-distribution }}
+          java-version: ${{ inputs.java-version || (matrix.project.version-file == '' && '21' || '') }}
+          java-version-file: ${{ !inputs.java-version && matrix.project.version-file != '' && format('{0}/{1}', matrix.project.dir, matrix.project.version-file) || '' }}
+          cache: ${{ matrix.project.tool }}
+      - name: Set up Gradle
+        if: matrix.project.tool == 'gradle'
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # The wrapper's own version when there is one; its checksum is validated.
+          gradle-version: ${{ !matrix.project.wrapper && 'current' || '' }}
+          add-job-summary: on-failure
+      - name: Build, test and check
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/java.sh" build
+
+  dotnet:
+    name: dotnet (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.dotnet && needs.detect.outputs.dotnet != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.dotnet) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    env:
+      SEKISHO_DOTNET_TARGET: ${{ matrix.project.target }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ !matrix.project.global-json && inputs.dotnet-version || '' }}
+          global-json-file: ${{ matrix.project.global-json && format('{0}/global.json', matrix.project.dir) || '' }}
+      - name: dotnet restore
+        id: install
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/dotnet.sh" restore
+      - name: dotnet format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && inputs.dotnet-format }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/dotnet.sh" format
+      - name: dotnet build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/dotnet.sh" build
+      - name: dotnet test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/dotnet.sh" test
+
+  ruby:
+    name: ruby (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.ruby && needs.detect.outputs.ruby != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.ruby) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e # v1.351.0
+        with:
+          # "default" reads the project's .ruby-version, .tool-versions or mise.toml.
+          ruby-version: ${{ matrix.project.version-file != '' && 'default' || inputs.ruby-version }}
+          working-directory: ${{ matrix.project.dir }}
+      - name: bundle install
+        id: install
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/ruby.sh" install
+      - name: lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/ruby.sh" lint
+      - name: test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/ruby.sh" test
+
+  php:
+    name: php (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.php && needs.detect.outputs.php != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.php) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.project.version-file == '' && inputs.php-version || '' }}
+          php-version-file: ${{ matrix.project.version-file != '' && format('{0}/{1}', matrix.project.dir, matrix.project.version-file) || '' }}
+          tools: composer
+          coverage: none
+      - name: composer install
+        id: install
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/php.sh" install
+      - name: syntax
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/php.sh" syntax
+      - name: lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/php.sh" lint
+      - name: static analysis
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/php.sh" analyse
+      - name: test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/php.sh" test
+
+  elixir:
+    name: elixir (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.elixir && needs.detect.outputs.elixir != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.elixir) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up Elixir
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: ${{ matrix.project.version-file == '' && inputs.otp-version || '' }}
+          elixir-version: ${{ matrix.project.version-file == '' && inputs.elixir-version || '' }}
+          version-file: ${{ matrix.project.version-file != '' && format('{0}/{1}', matrix.project.dir, matrix.project.version-file) || '' }}
+          version-type: ${{ matrix.project.version-file != '' && 'strict' || 'loose' }}
+      - name: mix deps.get
+        id: install
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/elixir.sh" install
+      - name: mix format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/elixir.sh" format
+      - name: mix compile
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/elixir.sh" compile
+      - name: credo
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/elixir.sh" lint
+      - name: mix test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/elixir.sh" test
+
+  swift:
+    name: swift (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.swift && needs.detect.outputs.swift != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.swift) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: swift format
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/swift.sh" format
+      - name: swift build
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/swift.sh" build
+      - name: swift test
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/swift.sh" test
+
+  cmake:
+    name: cmake (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.cmake && needs.detect.outputs.cmake != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.cmake) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    env:
+      SEKISHO_CMAKE_ARGS: ${{ inputs.cmake-args }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: clang-format
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/cmake.sh" format
+      - name: configure and build
+        id: build
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/cmake.sh" build
+      - name: ctest
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/cmake.sh" test
+
+  dart:
+    name: dart (${{ matrix.project.dir }})
+    needs: detect
+    if: inputs.dart && needs.detect.outputs.dart != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.detect.outputs.dart) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project.dir }}
+    env:
+      SEKISHO_FLUTTER: ${{ matrix.project.flutter }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out sekisho
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sekisho
+          persist-credentials: false
+      - name: Stage sekisho
+        working-directory: ${{ github.workspace }}
+        run: mv .sekisho "$RUNNER_TEMP/sekisho"
+      - name: Set up Dart
+        if: ${{ !matrix.project.flutter }}
+        uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: ${{ inputs.dart-sdk }}
+      - name: Set up Flutter
+        if: matrix.project.flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: ${{ inputs.flutter-channel }}
+      - name: pub get
+        id: install
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/dart.sh" install
+      - name: dart format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/dart.sh" format
+      - name: analyze
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/dart.sh" analyze
+      - name: test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/sekisho/scripts/checks/dart.sh" test
+
   gate:
     name: gate
     if: always()
@@ -625,6 +1182,15 @@ jobs:
       - python-build
       - go
       - rust
+      - node
+      - java
+      - dotnet
+      - ruby
+      - php
+      - elixir
+      - swift
+      - cmake
+      - dart
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 5
     steps:
