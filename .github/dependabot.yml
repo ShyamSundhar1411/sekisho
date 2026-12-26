@@ -1,0 +1,50 @@
+version: 2
+
+# Every update waits a week after release, so a compromised release is
+# usually caught and yanked before it reaches sekisho.
+updates:
+  # Action pins in sekisho's workflows and in the publish template.
+  - package-ecosystem: github-actions
+    directories: ["/", "/templates"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  # ruff, twine, pre-commit and mypy.
+  - package-ecosystem: uv
+    directory: /tools/python
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python-tools:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+
+  # The Semgrep CE image.
+  - package-ecosystem: docker
+    directory: /tools/semgrep
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+
+  # pytest in the Python fixture, so osv-scanner keeps passing on it.
+  - package-ecosystem: uv
+    directory: /fixtures/python
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: test
