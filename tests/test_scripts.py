@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 from pathlib import Path
 
@@ -17,6 +19,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import detect  # noqa: E402
 import hygiene  # noqa: E402
+import sarif_annotate  # noqa: E402
 import wheel_modules  # noqa: E402
 
 
@@ -235,6 +238,46 @@ class WheelModulesTest(unittest.TestCase):
                 ):
                     archive.writestr(name, "")
             self.assertEqual(wheel_modules.modules(str(wheel)), ["demo", "fast", "nspkg", "single"])
+
+
+class SarifAnnotateTest(unittest.TestCase):
+    def test_findings_become_annotations(self) -> None:
+        report = {
+            "runs": [
+                {
+                    "results": [
+                        {
+                            "ruleId": "rule:a,b",
+                            "message": {"text": "50% bad\nsecond line"},
+                            "locations": [
+                                {
+                                    "physicalLocation": {
+                                        "artifactLocation": {"uri": "file:///repo/src/a%20b.py"},
+                                        "region": {"startLine": 7},
+                                    }
+                                }
+                            ],
+                        },
+                        {"ruleId": "no-location", "message": {"text": "whole repo"}},
+                    ]
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.sarif"
+            path.write_text(json.dumps(report))
+            out = io.StringIO()
+            with unittest.mock.patch.dict(os.environ, {"GITHUB_WORKSPACE": "/repo"}), contextlib.redirect_stdout(out):
+                sarif_annotate.main([str(path)])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], "::error file=src/a b.py,line=7,title=rule%3Aa%2Cb::50%25 bad%0Asecond line")
+        self.assertEqual(lines[1], "::error title=no-location::whole repo")
+
+    def test_unreadable_report_warns(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(sarif_annotate.main(["/nonexistent.sarif"]), 0)
+        self.assertIn("::warning::", out.getvalue())
 
 
 if __name__ == "__main__":
