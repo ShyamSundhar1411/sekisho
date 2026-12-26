@@ -1,0 +1,233 @@
+"""Unit tests for sekisho's scripts. Run with: python3 -m unittest discover -s tests"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import detect  # noqa: E402
+import hygiene  # noqa: E402
+import wheel_modules  # noqa: E402
+
+
+class GitRepo:
+    """A throwaway git repository to run the scripts in."""
+
+    def __init__(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self._cwd = os.getcwd()
+
+    def write(self, path: str, content: str | bytes) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            target.write_text(content)
+
+    def __enter__(self) -> GitRepo:
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        os.chdir(self.root)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        os.chdir(self._cwd)
+        self._tmp.cleanup()
+
+    def add(self) -> None:
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+
+
+class SatisfiesTest(unittest.TestCase):
+    def test_lower_bound(self) -> None:
+        self.assertFalse(detect.satisfies("3.10", ">=3.11"))
+        self.assertTrue(detect.satisfies("3.11", ">=3.11"))
+        self.assertTrue(detect.satisfies("3.11", ">=3.11.4"))
+
+    def test_upper_bound(self) -> None:
+        self.assertTrue(detect.satisfies("3.12", ">=3.9,<3.13"))
+        self.assertFalse(detect.satisfies("3.13", ">=3.9,<3.13"))
+        self.assertTrue(detect.satisfies("3.13", "<3.13.2"))
+
+    def test_compatible_release(self) -> None:
+        self.assertTrue(detect.satisfies("3.12", "~=3.11"))
+        self.assertFalse(detect.satisfies("4.0", "~=3.11"))
+        self.assertTrue(detect.satisfies("3.11", "~=3.11.2"))
+        self.assertFalse(detect.satisfies("3.12", "~=3.11.2"))
+
+    def test_wildcards(self) -> None:
+        self.assertTrue(detect.satisfies("3.12", "==3.12.*"))
+        self.assertFalse(detect.satisfies("3.13", "==3.12.*"))
+        self.assertFalse(detect.satisfies("3.12", "!=3.12.*"))
+
+    def test_poetry_constraints(self) -> None:
+        self.assertEqual(detect.poetry_python("^3.10"), ">=3.10,<4")
+        self.assertEqual(detect.poetry_python("~3.11"), ">=3.11,<3.12")
+        self.assertEqual(detect.poetry_python(">=3.9,<4"), ">=3.9,<4")
+
+
+class DetectTest(unittest.TestCase):
+    def run_detect(self, repo: GitRepo, exclude: list[str] | None = None) -> dict:
+        repo.add()
+        with contextlib.redirect_stderr(io.StringIO()):
+            return detect.detect(".", exclude or [], ["3.10", "3.11", "3.12", "3.13"])
+
+    def test_monorepo(self) -> None:
+        with GitRepo() as repo:
+            repo.write("api/pyproject.toml", '[project]\nname = "api"\nrequires-python = ">=3.12"\n')
+            repo.write("api/uv.lock", "")
+            repo.write("svc/go.mod", "module example.com/svc\n")
+            repo.write("svc/go.sum", "")
+            repo.write("cli/Cargo.toml", '[package]\nname = "cli"\n')
+            result = self.run_detect(repo)
+        self.assertEqual([p["dir"] for p in result["python"]], ["api"])
+        self.assertEqual([m["python"] for m in result["python-matrix"]], ["3.12", "3.13"])
+        self.assertTrue(result["python"][0]["locked"])
+        self.assertEqual(result["go"], [{"dir": "svc", "sum": True}])
+        self.assertEqual(result["rust"], [{"dir": "cli", "locked": False}])
+
+    def test_tool_only_pyproject_is_not_a_project(self) -> None:
+        with GitRepo() as repo:
+            repo.write("pyproject.toml", "[tool.ruff]\nline-length = 100\n")
+            self.assertEqual(self.run_detect(repo)["python"], [])
+
+    def test_poetry_project_uses_pip(self) -> None:
+        with GitRepo() as repo:
+            repo.write(
+                "pyproject.toml",
+                '[tool.poetry]\nname = "p"\n[tool.poetry.dependencies]\npython = "^3.11"\n',
+            )
+            result = self.run_detect(repo)
+        self.assertEqual(result["python"][0]["manager"], "pip")
+        self.assertEqual([m["python"] for m in result["python-matrix"]], ["3.11", "3.12", "3.13"])
+
+    def test_workspace_members_fold_into_root(self) -> None:
+        with GitRepo() as repo:
+            repo.write("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n')
+            repo.write("crates/a/Cargo.toml", '[package]\nname = "a"\n')
+            repo.write("pyproject.toml", '[project]\nname = "root"\n[tool.uv.workspace]\nmembers = ["pkgs/*"]\n')
+            repo.write("pkgs/b/pyproject.toml", '[project]\nname = "b"\n')
+            result = self.run_detect(repo)
+        self.assertEqual([c["dir"] for c in result["rust"]], ["."])
+        self.assertEqual([p["dir"] for p in result["python"]], ["."])
+        self.assertTrue(result["python"][0]["workspace"])
+
+    def test_exclude_and_testdata(self) -> None:
+        with GitRepo() as repo:
+            repo.write("go.mod", "module example.com/m\n")
+            repo.write("internal/testdata/mod/go.mod", "module example.com/t\n")
+            repo.write("examples/demo/go.mod", "module example.com/demo\n")
+            result = self.run_detect(repo, exclude=["examples"])
+        self.assertEqual([m["dir"] for m in result["go"]], ["."])
+
+    def test_lint_follows_pre_commit_and_mypy_config(self) -> None:
+        with GitRepo() as repo:
+            repo.write("pyproject.toml", '[project]\nname = "p"\n[tool.mypy]\nstrict = true\n')
+            repo.write("src/p/__init__.py", "")
+            without = self.run_detect(repo)["python-lint"]
+            repo.write(".pre-commit-config.yaml", "repos: []\n")
+            with_config = self.run_detect(repo)["python-lint"]
+        self.assertTrue(without[0]["ruff"])
+        self.assertEqual(without[0]["mypy-targets"], "src")
+        self.assertFalse(with_config[0]["ruff"])
+        self.assertTrue(with_config[0]["mypy"])
+
+    def test_nothing_to_lint(self) -> None:
+        with GitRepo() as repo:
+            repo.write(".pre-commit-config.yaml", "repos: []\n")
+            repo.write("pyproject.toml", '[project]\nname = "p"\n')
+            self.assertEqual(self.run_detect(repo)["python-lint"], [])
+
+
+class HygieneTest(unittest.TestCase):
+    def run_hygiene(self, repo: GitRepo, *args: str) -> tuple[int, str]:
+        repo.add()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = hygiene.main(list(args))
+        return code, out.getvalue()
+
+    def test_clean_repo_passes(self) -> None:
+        with GitRepo() as repo:
+            repo.write("a.py", "x = 1\n")
+            repo.write("README.md", "line one  \nline two\n")
+            code, _ = self.run_hygiene(repo)
+        self.assertEqual(code, 0)
+
+    def test_problems_are_reported(self) -> None:
+        with GitRepo() as repo:
+            repo.write("ws.py", "x = 1 \n")
+            repo.write("eof.py", "x = 1")
+            repo.write("conflict.txt", "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> branch\n")
+            repo.write("mixed.txt", "a\r\nb\n")
+            repo.write("bad.json", "{")
+            repo.write("bad.toml", "a = ")
+            code, out = self.run_hygiene(repo)
+        self.assertEqual(code, 1)
+        for expected in (
+            "file=ws.py,line=1::trailing whitespace",
+            "file=eof.py,line=1::no newline at end of file",
+            "file=conflict.txt,line=1::merge conflict marker",
+            "file=mixed.txt::mixed line endings",
+            "file=bad.json::invalid JSON",
+            "file=bad.toml::invalid TOML",
+        ):
+            self.assertIn(expected, out)
+
+    def test_generated_and_excluded_files_are_skipped(self) -> None:
+        with GitRepo() as repo:
+            repo.write(".gitattributes", "static/** linguist-generated\n")
+            repo.write("static/app.js", "minified ")
+            repo.write("vendor/lib.js", "minified ")
+            code, out = self.run_hygiene(repo, "--exclude", "vendor")
+        self.assertEqual(code, 0, out)
+
+    def test_size_limit_spares_lock_files(self) -> None:
+        with GitRepo() as repo:
+            repo.write("big.txt", "x\n" * 1024)
+            repo.write("uv.lock", "x\n" * 1024)
+            code, out = self.run_hygiene(repo, "--max-kb", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("file=big.txt::", out)
+        self.assertNotIn("uv.lock", out)
+
+    def test_jsonc_and_binary_files_are_not_parsed(self) -> None:
+        with GitRepo() as repo:
+            repo.write("tsconfig.json", "{ // comment\n}\n")
+            repo.write("image.png", b"\x89PNG\x00\x00 ")
+            code, out = self.run_hygiene(repo)
+        self.assertEqual(code, 0, out)
+
+
+class WheelModulesTest(unittest.TestCase):
+    def test_top_level_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wheel = Path(tmp) / "demo-1.0-py3-none-any.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                for name in (
+                    "demo/__init__.py",
+                    "demo/core.py",
+                    "single.py",
+                    "_private.py",
+                    "nspkg/sub/mod.py",
+                    "fast.cpython-312-x86_64-linux-gnu.so",
+                    "demo-1.0.dist-info/METADATA",
+                    "demo-1.0.data/scripts/tool",
+                ):
+                    archive.writestr(name, "")
+            self.assertEqual(wheel_modules.modules(str(wheel)), ["demo", "fast", "nspkg", "single"])
+
+
+if __name__ == "__main__":
+    unittest.main()
