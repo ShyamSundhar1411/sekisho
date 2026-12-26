@@ -6,6 +6,8 @@ input or a check that newly fails by default is a major release.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-26
+
 ### Added
 
 - Nine more ecosystems, detected and checked automatically, with the toolchain
