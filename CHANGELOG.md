@@ -6,6 +6,27 @@ input or a check that newly fails by default is a major release.
 
 ## [Unreleased]
 
+### Added
+
+- `gate.yml`: a reusable gate that folds sekisho and your own jobs, in any
+  language, into one required check, with `allowed-failures` and `must-run`.
+- The gate tables every check's result on the run's summary page.
+- Findings from gitleaks, osv-scanner, Semgrep, actionlint, zizmor, gofmt and
+  ruff are annotated on the pull request diff.
+- `scripts/local.sh` runs the same checks on your machine.
+- `tests/negative.sh` proves each check fails on a planted defect; the
+  self-test requires it.
+- `docs/troubleshooting.md`, `SECURITY.md`, `CONTRIBUTING.md`, an OpenSSF
+  Scorecard workflow and a release workflow that moves the `v1` tag.
+
+### Changed
+
+- Every check now runs from a script in `scripts/checks`. Inputs, outputs and
+  job names are unchanged.
+- Semgrep falls back to the same pinned version through uv when Docker is not
+  available (local runs).
+- The gate fails on a job result it does not recognise.
+
 ## [1.0.0] - 2026-12-26
 
 First release.
