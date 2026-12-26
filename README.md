@@ -34,12 +34,11 @@ concurrency:
 
 jobs:
   sekisho:
-    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@SEKISHO_SHA # v1.0.0
+    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@360ec8c9be094da7bf95ed2868caaf89d584a4b4 # v1.0.0
 ```
 
-Replace `SEKISHO_SHA` with the full commit SHA of the
-[latest release](https://github.com/ShyamSundhar1411/sekisho/releases), then
-in **Settings > Branches** (or a ruleset) require the check named
+The SHA is the [latest release](https://github.com/ShyamSundhar1411/sekisho/releases)
+(Dependabot keeps it current, see below). Then in **Settings > Branches** (or a ruleset) require the check named
 **`sekisho / gate`**. That one check passes only when every other check passed
 or was skipped, so it never needs updating as sekisho grows.
 
@@ -90,7 +89,7 @@ Every input is optional.
 ```yaml
 jobs:
   sekisho:
-    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@SEKISHO_SHA # v1.0.0
+    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@360ec8c9be094da7bf95ed2868caaf89d584a4b4 # v1.0.0
     with:
       working-directory: services
       exclude: |
