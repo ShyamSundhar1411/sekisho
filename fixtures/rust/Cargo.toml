@@ -1,0 +1,9 @@
+[package]
+name = "sekisho-fixture"
+version = "0.1.0"
+edition = "2024"
+description = "Rust fixture for sekisho's self-test."
+license = "MIT"
+publish = false
+
+[dependencies]
