@@ -6,7 +6,7 @@ name: scorecard
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   schedule:
     - cron: "23 5 * * 1"
   branch_protection_rule:
