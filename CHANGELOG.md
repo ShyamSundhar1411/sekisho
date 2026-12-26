@@ -6,6 +6,29 @@ input or a check that newly fails by default is a major release.
 
 ## [Unreleased]
 
+### Added
+
+- Nine more ecosystems, detected and checked automatically, with the toolchain
+  version read from the project's own files:
+  - JavaScript and TypeScript (npm, pnpm, yarn and bun)
+  - Java and Kotlin (Gradle and Maven)
+  - .NET
+  - Ruby
+  - PHP
+  - Elixir
+  - Swift
+  - C and C++ (CMake)
+  - Dart and Flutter
+- An input per ecosystem to switch it off, plus version and argument inputs.
+- A fixture and a negative test per ecosystem; the self-test installs every
+  toolchain and runs the negative tests strictly.
+
+### Changed
+
+- Repositories with projects in these languages get new jobs, which can fail
+  where the code does not pass its own formatter, linter or tests. Switch a
+  language off with its input (for example `node: false`).
+
 ## [1.1.0] - 2026-12-26
 
 ### Added
