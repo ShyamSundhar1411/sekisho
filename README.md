@@ -1,11 +1,20 @@
 # sekisho
 
 [![self-test](https://github.com/ShyamSundhar1411/sekisho/actions/workflows/self-test.yml/badge.svg)](https://github.com/ShyamSundhar1411/sekisho/actions/workflows/self-test.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ShyamSundhar1411/sekisho/badge)](https://scorecard.dev/viewer/?uri=github.com/ShyamSundhar1411/sekisho)
 
-Reusable GitHub Actions CI for Python, Go and Rust repositories. Call it with a
-few lines and it finds every project in the repository (monorepos included),
-then runs security, hygiene, lint, test and build checks behind a single
-`gate` job you can make the one required check.
+Reusable GitHub Actions CI behind one required check. Call it with a few
+lines and it:
+
+- runs security and hygiene checks on **any repository, in any language**:
+  secrets, known-vulnerable dependencies in every lock file (npm, Maven,
+  Bundler, Composer, uv, Go modules, Cargo and more), Semgrep, file hygiene
+  and workflow linting;
+- finds every **Python, Go and Rust** project (monorepos included) and lints,
+  tests and builds each one;
+- folds in **your own jobs**, in any language (JavaScript tests, a Docker
+  build, end-to-end tests), with [`gate.yml`](#adding-your-own-jobs), so one
+  `gate` check stays the only one you require.
 
 Free tools on GitHub's standard runners only, every action pinned to a commit
 and every downloaded binary checked against a SHA-256.
@@ -42,6 +51,85 @@ The SHA is the [latest release](https://github.com/ShyamSundhar1411/sekisho/rele
 **`sekisho / gate`**. That one check passes only when every other check passed
 or was skipped, so it never needs updating as sekisho grows.
 
+## Adding your own jobs
+
+Most repositories have checks sekisho cannot know about: end-to-end tests, a
+Docker build, a docs build. [`gate.yml`](.github/workflows/gate.yml) folds
+them and sekisho into one required check. List every job in its `needs`:
+
+```yaml
+jobs:
+  sekisho:
+    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@<release sha> # v1.1.0
+    permissions:
+      contents: read
+
+  e2e:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@<sha> # v4
+        with:
+          persist-credentials: false
+      - run: make e2e
+
+  checks:
+    if: always()
+    needs: [sekisho, e2e]
+    uses: ShyamSundhar1411/sekisho/.github/workflows/gate.yml@<release sha> # v1.1.0
+    with:
+      needs: ${{ toJSON(needs) }}
+```
+
+Then require **`checks / gate`** instead of `sekisho / gate`. A new job only
+has to join that `needs` list; branch protection never changes again.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `needs` | required | Always `${{ toJSON(needs) }}` |
+| `allowed-failures` | | Jobs whose failure does not block, such as a flaky or experimental check |
+| `must-run` | | Jobs that block when skipped. Other skipped jobs pass, as checks that do not apply are skipped by design. |
+| `title` | `gate` | Heading of the results table |
+| `runs-on` | `ubuntu-latest` | Runner label |
+
+A name in `allowed-failures` or `must-run` that is not in `needs` fails the
+gate, so a typo cannot quietly switch a check off. `gate.yml` also works
+without `ci.yml`, over any jobs at all. It arrived in v1.1.0.
+
+## Reading the results
+
+- **Summary.** The gate writes a table of every check, its result and whether
+  it blocks to the run's summary page.
+- **Annotations.** Findings from gitleaks, osv-scanner, Semgrep, actionlint,
+  zizmor, gofmt and ruff are annotated on the lines they concern, in the pull
+  request's Files tab. No extra permissions or code scanning are needed.
+- **Logs.** Each job prints the tool's full output, and every step in the
+  Go, Rust and Python lint jobs runs even after an earlier one fails.
+
+[docs/troubleshooting.md](docs/troubleshooting.md) covers the problems that
+come up most often, from `# nosemgrep` placement to scoping a gitleaks
+exception.
+
+## Run it locally
+
+The workflow's steps are plain scripts, so the same checks run on your
+machine before you push:
+
+```sh
+git clone https://github.com/ShyamSundhar1411/sekisho ~/.sekisho
+cd your-repository
+~/.sekisho/scripts/local.sh                  # every check that applies
+~/.sekisho/scripts/local.sh secrets python   # only these groups
+```
+
+It needs `git`, `python3` and [uv](https://docs.astral.sh/uv/), plus Go or
+Rust for those projects. Pinned tools are verified against `tools.lock` and
+cached in `~/.cache/sekisho`. Semgrep runs in Docker when it is available,
+otherwise through uv. Python checks use one interpreter (set
+`SEKISHO_PYTHON`), and any `SEKISHO_*` variable the scripts read in CI works
+here too, for example `SEKISHO_EXCLUDE=docs`.
+
 ## What runs
 
 sekisho looks for `pyproject.toml`, `go.mod` and `Cargo.toml` in tracked files
@@ -61,7 +149,7 @@ members of a uv or Cargo workspace are checked through the workspace root.
 | `python build` | each Python project | Builds the sdist and wheel, `twine check`, installs the wheel in a clean virtualenv and imports it |
 | `go` | each Go module | `gofmt`, `go vet`, golangci-lint, govulncheck, `go test -race`, `go build` |
 | `rust` | each Rust crate or workspace | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build` |
-| `gate` | always | Fails if any job above failed or was cancelled |
+| `gate` | always | Fails if any job above failed or was cancelled, and tables every result on the run's summary page |
 
 Within the Go, Rust and Python lint jobs every step runs even after an earlier
 one fails, so one run reports every problem.
@@ -212,7 +300,8 @@ The setup steps are at the top of the template.
   [`tools/semgrep/Dockerfile`](tools/semgrep/Dockerfile).
 - **Scripts match the workflow.** Each job checks out sekisho itself at the
   exact commit you pinned, so the scripts and pins always match the workflow
-  you are running.
+  you are running. The workflow only wires inputs to the scripts in
+  [`scripts/checks`](scripts/checks), which is what lets them run locally.
 - **Least privilege.** The workflow needs only `contents: read`, never
   persists checkout credentials, and passes every input to scripts through
   environment variables, never by interpolating it into shell code.
@@ -233,7 +322,30 @@ The setup steps are at the top of the template.
 
 - The [self-test](.github/workflows/self-test.yml) runs sekisho against the
   small Python, Go and Rust projects in [`fixtures/`](fixtures), unit-tests the
-  scripts and installs every pinned tool.
+  scripts and installs every pinned tool. [`tests/negative.sh`](tests/negative.sh)
+  then proves each check fails: it plants one defect per throwaway repository
+  (a token, a vulnerable pin, unformatted code, a failing test and so on) and
+  requires the check to fail and name it.
+- Releases: add the version's section to `CHANGELOG.md`, then push a
+  `vX.Y.Z` tag. The release workflow creates the GitHub release from that
+  section and moves the `vX` tag.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to change sekisho, and
+[SECURITY.md](SECURITY.md) to report a vulnerability.
+
+## Similar projects
+
+- [alls-green](https://github.com/re-actors/alls-green) is a single action
+  for the one-required-check pattern that `gate.yml` also implements. sekisho
+  adds the summary table and `must-run`, and needs no third-party action.
+- [MegaLinter](https://github.com/oxsecurity/megalinter) and
+  [super-linter](https://github.com/super-linter/super-linter) run many
+  linters from one container image. sekisho runs fewer tools, adds
+  vulnerability, secret and build checks, tests the code on a version matrix,
+  and pins each tool by checksum.
+- Language-specific reusable workflows check one ecosystem each. sekisho
+  finds every Python, Go and Rust project in a repository and checks them all
+  behind one gate.
 
 ## Licence
 
