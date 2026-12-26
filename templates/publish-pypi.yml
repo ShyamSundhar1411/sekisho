@@ -38,7 +38,7 @@ defaults:
 jobs:
   checks:
     name: checks
-    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@b1e2eacea4eef286eb92c0beface7ece876d36c8 # v1.1.0
+    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@85ed54dce952e3886453e9c6b4da598fb1064100 # v2.0.0
     permissions:
       contents: read
     # with:                       # the same inputs as your CI, if it sets any
