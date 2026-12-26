@@ -45,7 +45,7 @@ concurrency:
 
 jobs:
   sekisho:
-    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@b1e2eacea4eef286eb92c0beface7ece876d36c8 # v1.1.0
+    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@85ed54dce952e3886453e9c6b4da598fb1064100 # v2.0.0
 ```
 
 The SHA is the [latest release](https://github.com/ShyamSundhar1411/sekisho/releases)
@@ -62,7 +62,7 @@ them and sekisho into one required check. List every job in its `needs`:
 ```yaml
 jobs:
   sekisho:
-    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@b1e2eacea4eef286eb92c0beface7ece876d36c8 # v1.1.0
+    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@85ed54dce952e3886453e9c6b4da598fb1064100 # v2.0.0
     permissions:
       contents: read
 
@@ -79,7 +79,7 @@ jobs:
   checks:
     if: always()
     needs: [sekisho, e2e]
-    uses: ShyamSundhar1411/sekisho/.github/workflows/gate.yml@b1e2eacea4eef286eb92c0beface7ece876d36c8 # v1.1.0
+    uses: ShyamSundhar1411/sekisho/.github/workflows/gate.yml@85ed54dce952e3886453e9c6b4da598fb1064100 # v2.0.0
     with:
       needs: ${{ toJSON(needs) }}
 ```
@@ -208,7 +208,7 @@ Every input is optional.
 ```yaml
 jobs:
   sekisho:
-    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@b1e2eacea4eef286eb92c0beface7ece876d36c8 # v1.1.0
+    uses: ShyamSundhar1411/sekisho/.github/workflows/ci.yml@85ed54dce952e3886453e9c6b4da598fb1064100 # v2.0.0
     with:
       working-directory: services
       exclude: |
