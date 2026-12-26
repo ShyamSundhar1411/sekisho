@@ -143,6 +143,14 @@ class DetectTest(unittest.TestCase):
         self.assertFalse(with_config[0]["ruff"])
         self.assertTrue(with_config[0]["mypy"])
 
+    def test_virtual_uv_project_is_tested_but_not_built(self) -> None:
+        with GitRepo() as repo:
+            repo.write("app/pyproject.toml", '[project]\nname = "app"\n[tool.uv]\npackage = false\n')
+            repo.write("lib/pyproject.toml", '[project]\nname = "lib"\n')
+            result = self.run_detect(repo)
+        self.assertEqual([p["dir"] for p in result["python"]], ["app", "lib"])
+        self.assertEqual([p["dir"] for p in result["python-build"]], ["lib"])
+
     def test_nothing_to_lint(self) -> None:
         with GitRepo() as repo:
             repo.write(".pre-commit-config.yaml", "repos: []\n")

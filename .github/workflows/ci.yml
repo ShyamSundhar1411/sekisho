@@ -159,6 +159,7 @@ jobs:
       python: ${{ steps.detect.outputs.python }}
       python-matrix: ${{ steps.detect.outputs.python-matrix }}
       python-lint: ${{ steps.detect.outputs.python-lint }}
+      python-build: ${{ steps.detect.outputs.python-build }}
       go: ${{ steps.detect.outputs.go }}
       rust: ${{ steps.detect.outputs.rust }}
       pre-commit: ${{ steps.detect.outputs.pre-commit }}
@@ -556,13 +557,13 @@ jobs:
   python-build:
     name: python build (${{ matrix.project.dir }})
     needs: detect
-    if: inputs.python && inputs.python-build && needs.detect.outputs.python != '[]'
+    if: inputs.python && inputs.python-build && needs.detect.outputs.python-build != '[]'
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON(needs.detect.outputs.python) }}
+        project: ${{ fromJSON(needs.detect.outputs.python-build) }}
     defaults:
       run:
         working-directory: ${{ matrix.project.dir }}

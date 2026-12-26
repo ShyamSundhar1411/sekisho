@@ -182,7 +182,7 @@ def detect(workdir: str, exclude: list[str], python_versions: list[str], repo_ro
 
     # Python: a pyproject.toml with a [project] or [tool.poetry] table. Members of
     # a uv workspace are covered by the workspace root.
-    python, python_matrix, python_lint = [], [], []
+    python, python_matrix, python_lint, python_build = [], [], [], []
     tables = {d: load_toml(os.path.join(d, "pyproject.toml")) for d in sorted(manifests["pyproject.toml"])}
     workspaces = [d for d, t in tables.items() if "workspace" in t.get("tool", {}).get("uv", {})]
     for directory, table in tables.items():
@@ -211,9 +211,13 @@ def detect(workdir: str, exclude: list[str], python_versions: list[str], repo_ro
             "manager": "uv" if project is not None else "pip",
             "locked": lock and project is not None,
             "workspace": directory in workspaces,
+            # A virtual uv project (tool.uv.package = false) is not built or published.
+            "package": project is None or table.get("tool", {}).get("uv", {}).get("package", True) is not False,
             "build-python": versions[-1],
         }
         python.append(entry)
+        if entry["package"]:
+            python_build.append(entry)
         python_matrix += [{**entry, "python": v} for v in versions]
         ruff = not precommit
         config = mypy_config(directory, table)
@@ -246,6 +250,7 @@ def detect(workdir: str, exclude: list[str], python_versions: list[str], repo_ro
         "python": python,
         "python-matrix": python_matrix,
         "python-lint": python_lint,
+        "python-build": python_build,
         "go": go,
         "rust": rust,
         "pre-commit": precommit,
