@@ -176,6 +176,66 @@ A new stable Rust brings new lints, and `-D warnings` turns them into
 errors. Fix them, or pin the toolchain in `rust-toolchain.toml` and update it
 on your own schedule.
 
+## JavaScript and TypeScript
+
+### A step was skipped
+
+sekisho runs the package's own scripts: `lint`, `format:check` (or
+`check-format`, `prettier:check`), `typecheck` (or `type-check`, `tsc`),
+`test` and `build`. Add the script and the step runs; leave it out and the
+step is skipped. Without a `typecheck` script, a package with a
+`tsconfig.json` and TypeScript installed gets `tsc --noEmit`.
+
+### The install fails with a lock file error
+
+`npm ci`, `pnpm install --frozen-lockfile`, `yarn install --immutable` and
+`bun install --frozen-lockfile` refuse a lock file that does not match
+`package.json`. Run the install locally and commit the updated lock file.
+pnpm and yarn run at the version in `packageManager`, through corepack.
+
+### Tests hang
+
+sekisho sets `CI=true`, which stops Jest and Vitest from watching. A runner
+that still waits for input needs its own non-interactive flag in the `test`
+script.
+
+## Java and Kotlin
+
+### The build needs a different JDK
+
+Add a `.java-version` file, or set the `java-version` input. Gradle builds
+with a toolchain block download that JDK themselves only when a toolchain
+resolver plugin is configured.
+
+### Gradle wrapper validation failed
+
+`gradle-wrapper.jar` does not match any official Gradle release. Regenerate
+it with `gradle wrapper`, and treat an unexpected mismatch as a possible
+supply-chain attack.
+
+## .NET
+
+### `dotnet format` fails on code nobody changed
+
+Without an `.editorconfig`, dotnet format applies the default .NET
+conventions. Run `dotnet format` once and commit the result, add an
+`.editorconfig` with your conventions, or set `dotnet-format: false`.
+
+### MSB1011: more than one project or solution file
+
+sekisho builds the folder's only solution, or its only project. With several,
+keep one solution at the root that includes the others.
+
+## Projects that need services or system packages
+
+Rails tests that need PostgreSQL, PHP code that needs an extension, C++ that
+links against a system library, and Apple-only Swift frameworks cannot be
+set up generically. Turn that language's job off (`ruby: false`,
+`cmake: false` and so on) and run it as your own job, with `services:` or
+`apt-get install`, next to sekisho through
+[`gate.yml`](../README.md#adding-your-own-jobs). It still counts toward the
+one required check.
+
 ## pre-commit
 
 ### A hook fails only in CI
