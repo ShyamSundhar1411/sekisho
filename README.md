@@ -10,11 +10,13 @@ lines and it:
   secrets, known-vulnerable dependencies in every lock file (npm, Maven,
   Bundler, Composer, uv, Go modules, Cargo and more), Semgrep, file hygiene
   and workflow linting;
-- finds every **Python, Go and Rust** project (monorepos included) and lints,
-  tests and builds each one;
-- folds in **your own jobs**, in any language (JavaScript tests, a Docker
-  build, end-to-end tests), with [`gate.yml`](#adding-your-own-jobs), so one
-  `gate` check stays the only one you require.
+- finds every project in **Python, Go, Rust, JavaScript/TypeScript,
+  Java/Kotlin, .NET, Ruby, PHP, Elixir, Swift, C/C++ (CMake) and
+  Dart/Flutter**, monorepos included, sets up its toolchain, installs its
+  dependencies from the lock file, and formats, lints, tests and builds it;
+- folds in **your own jobs** for anything else (a Docker build, end-to-end
+  tests, a language not listed) with [`gate.yml`](#adding-your-own-jobs), so
+  one `gate` check stays the only one you require.
 
 Free tools on GitHub's standard runners only, every action pinned to a commit
 and every downloaded binary checked against a SHA-256.
@@ -120,11 +122,11 @@ machine before you push:
 git clone https://github.com/ShyamSundhar1411/sekisho ~/.sekisho
 cd your-repository
 ~/.sekisho/scripts/local.sh                  # every check that applies
-~/.sekisho/scripts/local.sh secrets python   # only these groups
+~/.sekisho/scripts/local.sh secrets node     # only these groups
 ```
 
-It needs `git`, `python3` and [uv](https://docs.astral.sh/uv/), plus Go or
-Rust for those projects. Pinned tools are verified against `tools.lock` and
+It needs `git`, `python3` and [uv](https://docs.astral.sh/uv/), plus each
+language's toolchain; a language whose toolchain is missing is skipped. Pinned tools are verified against `tools.lock` and
 cached in `~/.cache/sekisho`. Semgrep runs in Docker when it is available,
 otherwise through uv. Python checks use one interpreter (set
 `SEKISHO_PYTHON`), and any `SEKISHO_*` variable the scripts read in CI works
@@ -132,9 +134,11 @@ here too, for example `SEKISHO_EXCLUDE=docs`.
 
 ## What runs
 
-sekisho looks for `pyproject.toml`, `go.mod` and `Cargo.toml` in tracked files
-and runs the matching jobs once per project. Ignored files never count, and
-members of a uv or Cargo workspace are checked through the workspace root.
+sekisho looks for each ecosystem's manifest in tracked files and runs the
+matching job once per project. Ignored files, `node_modules`, `vendor`,
+`testdata` and dot-folders never count. Workspaces and multi-module builds
+(uv, Cargo, npm/pnpm/yarn workspaces, Gradle, Maven, .NET solutions, Elixir
+umbrellas, pub workspaces, nested CMake) are checked from their root.
 
 | Job | Runs on | What it does |
 | --- | --- | --- |
@@ -149,10 +153,20 @@ members of a uv or Cargo workspace are checked through the workspace root.
 | `python build` | each Python project | Builds the sdist and wheel, `twine check`, installs the wheel in a clean virtualenv and imports it |
 | `go` | each Go module | `gofmt`, `go vet`, golangci-lint, govulncheck, `go test -race`, `go build` |
 | `rust` | each Rust crate or workspace | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build` |
+| `node` | each `package.json` with a lock file (npm, pnpm, yarn, bun) | Installs from the lock file, then the package's `lint`, `format:check`, `typecheck` (or `tsc --noEmit`), `test` and `build` scripts |
+| `java` | each Gradle or Maven build (Java, Kotlin) | `gradle build` or `mvn verify`: compile, tests and every check the build configures; Gradle wrapper checksums validated |
+| `dotnet` | each solution or project | `dotnet format --verify-no-changes`, `dotnet build`, `dotnet test` |
+| `ruby` | each `Gemfile` | `bundle install`, RuboCop or Standard when in the bundle, then RSpec or `rake test` |
+| `php` | each `composer.json` | `composer validate` and `install`, `php -l`, PHP-CS-Fixer or PHP_CodeSniffer and PHPStan or Psalm when configured, then the `test` script, Pest or PHPUnit |
+| `elixir` | each Mix project or umbrella | `mix format --check-formatted`, `mix compile --warnings-as-errors`, Credo when a dependency, `mix test` |
+| `swift` | each Swift package | `swift format lint` when configured, `swift build`, `swift test` |
+| `cmake` | each top-level `CMakeLists.txt` (C, C++) | `clang-format` when configured, CMake build, `ctest` |
+| `dart` | each Dart or Flutter package | `dart format`, `dart analyze` (or `flutter analyze`), `dart test` (or `flutter test`) |
 | `gate` | always | Fails if any job above failed or was cancelled, and tables every result on the run's summary page |
 
-Within the Go, Rust and Python lint jobs every step runs even after an earlier
-one fails, so one run reports every problem.
+Within each language job every step runs even after an earlier one fails, so
+one run reports every problem. A step the project does not use (no `lint`
+script, no RuboCop, no `.clang-format`) is skipped with a note, not failed.
 
 ### Python details
 
@@ -169,6 +183,23 @@ one fails, so one run reports every problem.
   one, otherwise sekisho's pinned version against the project's virtualenv.
 - **Import check.** Every top-level module in the wheel is imported, or the
   ones listed in `python-import-names`.
+
+### Toolchain versions
+
+Each job reads the version from the project when it pins one, and otherwise
+uses the input's default:
+
+| Language | Read from | Default |
+| --- | --- | --- |
+| Node | `.nvmrc`, `.node-version` | latest LTS |
+| Java | `.java-version`, `.sdkmanrc` | 21 (Temurin) |
+| .NET | `global.json` | `10.0.x` |
+| Ruby | `.ruby-version`, `.tool-versions`, `mise.toml` | latest |
+| PHP | `.php-version` | latest |
+| Elixir | `.tool-versions` (with `erlang` and `elixir`) | latest |
+| Rust | `rust-toolchain.toml` | stable |
+| Dart, Flutter | | stable |
+| Swift, CMake | the runner's own | |
 
 ## Inputs
 
@@ -218,9 +249,31 @@ jobs:
 | `rust` | `true` | All Rust checks |
 | `rust-toolchain` | | Toolchain to use. Empty means the crate's `rust-toolchain.toml`, else `stable`. |
 | `cargo-args` | `--all-features` | Extra arguments for clippy, test and build |
+| `node` | `true` | JavaScript and TypeScript checks |
+| `node-version` | | Node.js version; empty reads `.nvmrc` or `.node-version`, else the latest LTS |
+| `java` | `true` | Java and Kotlin checks |
+| `java-version` | | JDK version; empty reads `.java-version` or `.sdkmanrc`, else 21 |
+| `java-distribution` | `temurin` | JDK distribution |
+| `java-args` | | Extra arguments for `gradle build` or `mvn verify` |
+| `dotnet` | `true` | .NET checks |
+| `dotnet-version` | `10.0.x` | SDK version without a `global.json` |
+| `dotnet-format` | `true` | `dotnet format --verify-no-changes` |
+| `ruby` | `true` | Ruby checks |
+| `ruby-version` | `ruby` (latest) | Version without a version file |
+| `php` | `true` | PHP checks |
+| `php-version` | `latest` | Version without a `.php-version` |
+| `elixir` | `true` | Elixir checks |
+| `elixir-version`, `otp-version` | `latest` | Versions without a `.tool-versions` |
+| `swift` | `true` | Swift checks |
+| `cmake` | `true` | C and C++ checks |
+| `cmake-args` | | Extra configure arguments, for example `-DBUILD_TESTING=ON` |
+| `dart` | `true` | Dart and Flutter checks |
+| `dart-sdk` | `stable` | Dart SDK channel or version |
+| `flutter-channel` | `stable` | Flutter channel |
 
-The workflow also outputs `python`, `go` and `rust`: JSON lists of the projects
-it found.
+The workflow also outputs one JSON list per language (`python`, `go`, `rust`,
+`node`, `java`, `dotnet`, `ruby`, `php`, `elixir`, `swift`, `cmake`, `dart`)
+of the projects it found.
 
 `go-version` defaults to `stable` rather than the `go` line in `go.mod`,
 because that line is a minimum. Testing on an old patch release would make
@@ -250,6 +303,15 @@ govulncheck report every standard library vulnerability fixed since then.
   | golangci-lint | `.golangci.yml` (v2 format) |
   | ruff, mypy | `pyproject.toml`, `ruff.toml`, `mypy.ini` |
   | Rust | `rustfmt.toml`, `clippy.toml`, `rust-toolchain.toml` |
+| JavaScript, TypeScript | your `package.json` scripts and their configs (ESLint, Prettier, `tsconfig.json`) |
+| Java, Kotlin | your Gradle or Maven build (Spotless, Checkstyle, detekt, ktlint) |
+| .NET | `.editorconfig` |
+| Ruby | `.rubocop.yml`, `.standard.yml` |
+| PHP | `.php-cs-fixer.dist.php`, `phpcs.xml`, `phpstan.neon`, `psalm.xml`, `phpunit.xml` |
+| Elixir | `.formatter.exs`, `.credo.exs` |
+| Swift | `.swift-format` |
+| C, C++ | `.clang-format` |
+| Dart | `analysis_options.yaml` |
 
 ## Keeping it up to date
 
@@ -321,7 +383,7 @@ The setup steps are at the top of the template.
   ```
 
 - The [self-test](.github/workflows/self-test.yml) runs sekisho against the
-  small Python, Go and Rust projects in [`fixtures/`](fixtures), unit-tests the
+  small projects in [`fixtures/`](fixtures), one per ecosystem,, unit-tests the
   scripts and installs every pinned tool. [`tests/negative.sh`](tests/negative.sh)
   then proves each check fails: it plants one defect per throwaway repository
   (a token, a vulnerable pin, unformatted code, a failing test and so on) and
@@ -344,8 +406,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to change sekisho, and
   vulnerability, secret and build checks, tests the code on a version matrix,
   and pins each tool by checksum.
 - Language-specific reusable workflows check one ecosystem each. sekisho
-  finds every Python, Go and Rust project in a repository and checks them all
-  behind one gate.
+  finds every project in twelve ecosystems in a repository and checks them
+  all behind one gate.
 
 ## Licence
 
