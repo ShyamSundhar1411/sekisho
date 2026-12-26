@@ -17,11 +17,12 @@ import argparse
 import fnmatch
 import json
 import os
-import subprocess
 import sys
 import tomllib
 from collections import defaultdict
 from pathlib import PurePosixPath
+
+from list_generated import generated, tracked
 
 LOCKFILES = {
     "Cargo.lock",
@@ -39,28 +40,6 @@ LOCKFILES = {
 # JSON with comments, which json.loads rejects.
 JSONC = ("tsconfig*.json", "jsconfig*.json", ".vscode/*.json", "*devcontainer.json", ".devcontainer/*.json")
 WHITESPACE_EXEMPT = (".patch", ".diff")
-
-
-def git(*args: str, data: bytes | None = None) -> bytes:
-    return subprocess.run(["git", *args], input=data, check=True, capture_output=True).stdout
-
-
-def tracked(paths: list[str]) -> list[str]:
-    return [p for p in git("ls-files", "-z", "--", *paths).decode().split("\0") if p]
-
-
-def generated(files: list[str]) -> set[str]:
-    """Files whose linguist-generated or linguist-vendored attribute is set."""
-    if not files:
-        return set()
-    out = git("check-attr", "-z", "--stdin", "linguist-generated", "linguist-vendored", data="\0".join(files).encode())
-    fields = out.decode().split("\0")
-    marked = set()
-    for i in range(0, len(fields) - 2, 3):
-        path, _attr, value = fields[i : i + 3]
-        if value not in {"unspecified", "unset", "false"}:
-            marked.add(path)
-    return marked
 
 
 def matches(path: str, patterns: list[str]) -> bool:
