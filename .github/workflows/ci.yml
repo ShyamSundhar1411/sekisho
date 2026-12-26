@@ -610,7 +610,10 @@ jobs:
           if [ -n "$IMPORT_NAMES" ]; then
             read -ra names <<<"$IMPORT_NAMES"
           else
-            mapfile -t names < <(python3 "$RUNNER_TEMP/sekisho/scripts/wheel_modules.py" "$wheel")
+            names=()
+            while IFS= read -r name; do
+              if [ -n "$name" ]; then names+=("$name"); fi
+            done < <(python3 "$RUNNER_TEMP/sekisho/scripts/wheel_modules.py" "$wheel")
           fi
           if [ "${#names[@]}" -eq 0 ]; then
             echo "::warning::No importable top-level module found in ${wheel##*/}"

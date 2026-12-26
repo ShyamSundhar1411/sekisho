@@ -38,4 +38,5 @@ def modules(wheel: str) -> list[str]:
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: wheel_modules.py <wheel>")
-    print("\n".join(modules(sys.argv[1])))
+    for name in modules(sys.argv[1]):
+        print(name)
