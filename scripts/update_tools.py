@@ -86,11 +86,14 @@ GO_TOOLS: dict[str, tuple[str, str]] = {
 
 
 def fetch(url: str) -> bytes:
+    if not url.startswith("https://"):
+        sys.exit(f"refusing to fetch a non-HTTPS URL: {url}")
     request = urllib.request.Request(url, headers={"User-Agent": "sekisho-update-tools"})
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token and url.startswith("https://api.github.com/"):
         request.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(request, timeout=60) as response:
+    # Only https:// URLs reach here (checked above), so file:// cannot be used.
+    with urllib.request.urlopen(request, timeout=60) as response:  # nosemgrep: dynamic-urllib-use-detected
         return response.read()
 
 
