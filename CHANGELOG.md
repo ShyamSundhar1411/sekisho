@@ -6,6 +6,8 @@ input or a check that newly fails by default is a major release.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-26
+
 ### Added
 
 - `gate.yml`: a reusable gate that folds sekisho and your own jobs, in any
