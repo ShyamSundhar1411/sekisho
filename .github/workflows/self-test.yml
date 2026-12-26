@@ -1,0 +1,85 @@
+name: self-test
+
+# Runs sekisho against its own repository: the fixtures under fixtures/ stand
+# in for a caller's Python, Go and Rust projects (a monorepo, in effect).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: self-test-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scripts:
+    name: scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - name: Every pinned tool installs and matches its checksum
+        run: |
+          awk '!/^#/ { print $1 }' tools.lock | sort -u | while read -r tool; do
+            bash scripts/install-tool.sh "$tool" "$RUNNER_TEMP/bin"
+          done
+      - name: Lint the templates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/bin/actionlint" -color templates/*.yml
+          "$RUNNER_TEMP/bin/zizmor" --persona=regular templates/
+
+  ci:
+    name: ci
+    # The documented form for a reusable workflow in the same repository and commit.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read
+
+  detected:
+    name: detected the fixtures
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Each fixture was found
+        env:
+          PYTHON: ${{ needs.ci.outputs.python }}
+          GO: ${{ needs.ci.outputs.go }}
+          RUST: ${{ needs.ci.outputs.rust }}
+        run: |
+          jq -e 'map(.dir) == ["fixtures/python"]' <<<"$PYTHON"
+          jq -e 'map(.dir) == ["fixtures/go"]' <<<"$GO"
+          jq -e 'map(.dir) == ["fixtures/rust"]' <<<"$RUST"
+
+  self-test:
+    name: self-test
+    if: always()
+    needs: [scripts, ci, detected]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"
