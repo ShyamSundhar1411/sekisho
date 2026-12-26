@@ -45,7 +45,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           "$RUNNER_TEMP/bin/actionlint" -color templates/*.yml
-          "$RUNNER_TEMP/bin/zizmor" --persona=regular templates/
+          "$RUNNER_TEMP/bin/zizmor" --persona=regular templates/*.yml
 
   ci:
     name: ci
