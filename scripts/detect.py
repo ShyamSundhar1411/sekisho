@@ -15,6 +15,7 @@ Results are written to $GITHUB_OUTPUT when set, and always printed.
 
 from __future__ import annotations
 
+import configparser
 import fnmatch
 import json
 import os
@@ -143,17 +144,28 @@ def under(path: str, parent: str) -> bool:
     return parent == "." or path == parent or path.startswith(parent + "/")
 
 
-def mypy_configured(directory: str, pyproject: dict) -> bool:
+def mypy_config(directory: str, pyproject: dict) -> dict | None:
+    """The project's [mypy] settings, or None when mypy is not configured."""
     if "mypy" in pyproject.get("tool", {}):
-        return True
-    for name in ("mypy.ini", ".mypy.ini"):
-        if os.path.isfile(os.path.join(directory, name)):
-            return True
-    setup_cfg = os.path.join(directory, "setup.cfg")
-    if os.path.isfile(setup_cfg):
-        with open(setup_cfg, encoding="utf-8", errors="replace") as fh:
-            return any(line.strip().startswith("[mypy") for line in fh)
-    return False
+        return pyproject["tool"]["mypy"]
+    for name in ("mypy.ini", ".mypy.ini", "setup.cfg"):
+        path = os.path.join(directory, name)
+        if os.path.isfile(path):
+            parser = configparser.ConfigParser()
+            try:
+                parser.read(path, encoding="utf-8")
+            except configparser.Error:
+                continue
+            if parser.has_section("mypy"):
+                return dict(parser["mypy"])
+    return None
+
+
+def mypy_targets(directory: str, config: dict) -> list[str]:
+    """What to pass mypy: nothing when the config names its files, else src/ or the project."""
+    if config.get("files") or config.get("packages") or config.get("modules"):
+        return []
+    return ["src"] if os.path.isdir(os.path.join(directory, "src")) else ["."]
 
 
 def detect(workdir: str, exclude: list[str], python_versions: list[str], repo_root: str = ".") -> dict:
@@ -198,14 +210,23 @@ def detect(workdir: str, exclude: list[str], python_versions: list[str], repo_ro
             # uv manages projects with a [project] table; others are installed with pip semantics.
             "manager": "uv" if project is not None else "pip",
             "locked": lock and project is not None,
+            "workspace": directory in workspaces,
             "build-python": versions[-1],
         }
         python.append(entry)
         python_matrix += [{**entry, "python": v} for v in versions]
         ruff = not precommit
-        mypy = mypy_configured(directory, table)
-        if ruff or mypy:
-            python_lint.append({**entry, "python": versions[-1], "ruff": ruff, "mypy": mypy})
+        config = mypy_config(directory, table)
+        if ruff or config is not None:
+            python_lint.append(
+                {
+                    **entry,
+                    "python": versions[-1],
+                    "ruff": ruff,
+                    "mypy": config is not None,
+                    "mypy-targets": " ".join(mypy_targets(directory, config or {})),
+                }
+            )
 
     go = [
         {"dir": d, "sum": os.path.isfile(os.path.join(d, "go.sum"))}
@@ -234,7 +255,7 @@ def detect(workdir: str, exclude: list[str], python_versions: list[str], repo_ro
 def main() -> None:
     workdir = os.environ.get("SEKISHO_WORKDIR") or "."
     exclude = [p for p in os.environ.get("SEKISHO_EXCLUDE", "").splitlines() if p.strip()]
-    raw_versions = os.environ.get("SEKISHO_PYTHON_VERSIONS") or '["3.11", "3.12", "3.13"]'
+    raw_versions = os.environ.get("SEKISHO_PYTHON_VERSIONS") or '["3.11", "3.12", "3.13", "3.14"]'
     try:
         python_versions = [str(v) for v in json.loads(raw_versions)]
     except json.JSONDecodeError:
